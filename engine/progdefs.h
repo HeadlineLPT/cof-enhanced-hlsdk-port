@@ -108,6 +108,12 @@ typedef struct entvars_s
 
 	int		light_level;
 
+#if defined(COF_ENHANCED_ABI) && COF_ENHANCED_ABI
+	// CoF:Enhanced 0.4.0-test4 compiles the engine with XASH_COF_ENTVARS_LEGACY.
+	// The engine inserts this unresolved four-byte field after light_level.
+	int		cof_legacy_unknown_0;
+#endif
+
 	int		sequence;		// animation sequence
 	int		gaitsequence;	// movement animation sequence for player (0 for none)
 	float		frame;		// % playback position in animation sequences (0..255)

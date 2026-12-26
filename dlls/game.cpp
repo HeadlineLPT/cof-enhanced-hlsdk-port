@@ -483,6 +483,10 @@ cvar_t	*g_footsteps = NULL;
 // This gets called one time when the game is initialied
 void GameDLLInit( void )
 {
+	// Harmless smoke-test log line. This runs after the engine has installed
+	// the logging system, so it is expected to appear in the engine log.
+	ALERT( at_console, "[rcenh_abi_smoke] custom hl.dll active: GameDLLInit reached\n" );
+
 	SteamAPI_Init();
 
 	// Register cvars here:

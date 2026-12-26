@@ -53,4 +53,15 @@ extern "C" void DLLEXPORT EXPORT2 GiveFnptrsToDll( enginefuncs_t *pengfuncsFromE
 {
 	memcpy( &g_engfuncs, pengfuncsFromEngine, sizeof(enginefuncs_t) );
 	gpGlobals = pGlobals;
+
+	// Deliberate, harmless smoke-test proof: writes one marker in the runtime
+	// working directory even if early console logging is suppressed.
+	if( FILE *marker = fopen( "rcenh_hl_abi_smoke.marker", "w" ) )
+	{
+		fputs( "custom Enhanced-ABI hl.dll: GiveFnptrsToDll reached\n", marker );
+		fclose( marker );
+	}
+
+	if( g_engfuncs.pfnAlertMessage )
+		g_engfuncs.pfnAlertMessage( at_console, "[rcenh_abi_smoke] custom hl.dll loaded: GiveFnptrsToDll reached\n" );
 }

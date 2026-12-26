@@ -206,6 +206,10 @@ set (SVDLL_SOURCES
 	../public/safe_snprintf.c
 )
 
+if(COF_ENHANCED_ABI)
+	list(APPEND SVDLL_SOURCES cof_enhanced_abi_fixture.cpp)
+endif()
+
 if (HAVE_STRLCPY)
 	add_definitions(-DHAVE_STRLCPY)
 else()

@@ -172,6 +172,14 @@ typedef struct playermove_s
 	// input to run through physics.
 	usercmd_t		cmd;
 
+#if defined(COF_ENHANCED_ABI) && COF_ENHANCED_ABI
+	// The installed Enhanced launcher passes -cof-pmove-legacy. The engine
+	// inserts four zero bytes before numtouch when it hands PMove to the game.
+	// Keep usercmd_t itself at Enhanced's native 52 bytes; this padding belongs
+	// only to the playermove_t view and reserves the engine's four-byte gap.
+	int			cof_legacy_pmove_pad;
+#endif
+
 	// Trace results for objects we collided with.
 	int		numtouch;
 	pmtrace_t		touchindex[MAX_PHYSENTS];

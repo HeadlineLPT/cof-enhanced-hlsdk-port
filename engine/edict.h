@@ -36,6 +36,12 @@ struct edict_s
 	void*		pvPrivateData;	// Alloced and freed by engine, used by DLLs
 	entvars_t		v;		// C exported fields from progs
 
+#if defined(COF_ENHANCED_ABI) && COF_ENHANCED_ABI
+	// Enhanced's entvars_t is 680 bytes; the engine reserves this extra word
+	// in edict_t so its stride is the CoF/retail 0x32C.
+	int		cof_legacy_edict_tail;
+#endif
+
 	// other fields from progs come immediately after
 };
 
