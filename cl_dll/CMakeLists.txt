@@ -206,6 +206,13 @@ list(APPEND CLDLL_SOURCES
 	../game_shared/voice_status.cpp
 )
 
+if(MSVC)
+	# wavfix.cpp is POSIX-only (dirent/unistd). The Windows build keeps the
+	# entry point but does not scan/rewrite Steam WAV files.
+	list(REMOVE_ITEM CLDLL_SOURCES wavfix.cpp)
+	list(APPEND CLDLL_SOURCES wavfix_stub.cpp)
+endif()
+
 if (HAVE_STRLCPY)
 	add_definitions(-DHAVE_STRLCPY)
 else()
@@ -244,6 +251,7 @@ endif()
 
 if(WIN32)
 	target_link_libraries( ${CLDLL_LIBRARY} user32.lib )
+	target_link_libraries( ${CLDLL_LIBRARY} ws2_32.lib )
 	if (GOLDSOURCE_SUPPORT)
 		target_link_libraries( ${CLDLL_LIBRARY} winmm.lib )
 	endif()

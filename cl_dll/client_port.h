@@ -5,13 +5,11 @@
 #include "../dlls/port.h"
 #include "../dlls/keys.h"
 
-int ClientKeyState( int vk );
+// Avoid colliding with winuser.h's ClientKeyState added in newer Windows SDKs.
+// Call sites use this name directly; do not macro-rename GetAsyncKeyState,
+// because winuser.h would then declare the renamed function with its own type.
+int RcClientKeyState( int vk );
 void ClientKeyEvent( int down, int keynum );
-
-#if defined(GetAsyncKeyState)
-#undef GetAsyncKeyState
-#endif
-#define GetAsyncKeyState ClientKeyState
 
 void InitClientKeys( void );
 

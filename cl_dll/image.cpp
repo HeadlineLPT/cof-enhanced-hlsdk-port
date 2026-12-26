@@ -6,6 +6,15 @@
 #include <string.h>
 #include <ctype.h>
 
+#if defined(_WIN32)
+#ifndef strcasecmp
+#define strcasecmp _stricmp
+#endif
+#ifndef strncasecmp
+#define strncasecmp _strnicmp
+#endif
+#endif
+
 typedef struct cof_ilimage_s
 {
 	int width;

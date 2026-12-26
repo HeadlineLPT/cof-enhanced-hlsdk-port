@@ -13,6 +13,12 @@
 #include "../game_shared/vgui_loadtga.h"
 #include "../engine/mobility_int.h"
 
+#if defined(_WIN32)
+#define HSPRITE HSPRITE_win32
+#include <windows.h>
+#undef HSPRITE
+#endif
+
 extern mobile_engfuncs_t *gMobileEngfuncs;
 
 static void ComputerEnableTextInput( bool enable )
@@ -333,7 +339,7 @@ void CComputer::solve()
 			if ( !strcmp( szUser, "Enter a username..." ) )
 				m_pUser->setText( "", 0 );
 
-			if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
+		if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
 			{
 				m_flNextKeyTime = gEngfuncs.GetClientTime() + 1;
 				m_pPassword->requestFocus();
@@ -345,7 +351,7 @@ void CComputer::solve()
 			if ( !strcmp( szPassword, "Enter a password..." ) )
 				m_pPassword->setText( "", 0 );
 
-			if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
+		if ( ( GetAsyncKeyState( VK_TAB ) & 0x8000 ) && gEngfuncs.GetClientTime() > m_flNextKeyTime )
 			{
 				m_flNextKeyTime = gEngfuncs.GetClientTime() + 1;
 				m_pUser->requestFocus();

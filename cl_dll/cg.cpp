@@ -1,5 +1,13 @@
 #include "hud.h"
 #include "cl_util.h"
+
+#ifdef fabs
+// cl_util.h's legacy non-negative fabs macro breaks MSVC's <cstdlib> when
+// windows.h pulls the C++ standard library in through cgcontext.h. cg.cpp
+// uses no fabs.
+#undef fabs
+#endif
+
 #include "cgcontext.h"
 
 #if _WIN32

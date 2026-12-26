@@ -50,7 +50,7 @@ static int IsServerKey( int vk )
 	return 0;
 }
 
-int ClientKeyState( int vk )
+int RcClientKeyState( int vk )
 {
 	if( vk < 0 || vk > 255 )
 		return 0;

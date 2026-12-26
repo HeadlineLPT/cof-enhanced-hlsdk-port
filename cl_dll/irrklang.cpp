@@ -7,6 +7,15 @@
 #include <string.h>
 #include <ctype.h>
 
+#if defined(_WIN32)
+#ifndef strcasecmp
+#define strcasecmp _stricmp
+#endif
+#ifndef strncasecmp
+#define strncasecmp _strnicmp
+#endif
+#endif
+
 #define SOUND_MUSIC	1
 #define SOUND_SFX	2
 #define SFX_POOL	32

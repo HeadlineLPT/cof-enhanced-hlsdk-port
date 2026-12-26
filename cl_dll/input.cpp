@@ -35,6 +35,18 @@ extern "C"
 #include "recbinventory.h"
 #include "client_port.h"
 #include "msgbox.h"
+#if defined(_WIN32)
+#ifdef fabs
+#undef fabs
+#endif
+#define HSPRITE HSPRITE_win32
+#include <windows.h>
+#undef HSPRITE
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#endif
+
 
 //=========================================================
 //=========================================================

@@ -13,7 +13,9 @@
 #include "net_api.h"
 #include <string.h>
 #if _WIN32
+#define HSPRITE HSPRITE_win32
 #include <winsock.h>
+#undef HSPRITE
 #else
 #include <arpa/inet.h>
 #endif

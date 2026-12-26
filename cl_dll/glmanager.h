@@ -2,9 +2,19 @@
 #define __GLMANAGER_H
 
 #if _WIN32
+#ifdef fabs
+// cl_util.h's old non-negative fabs macro breaks MSVC's <cstdlib> once
+// windows.h pulls in the C++ standard library.
+#undef fabs
+#endif
 #define HSPRITE HSPRITE_win32
 #include <windows.h>
 #undef HSPRITE
+#ifdef PlaySound
+// Windows' multimedia macro would rename cl_util.h's two-argument client
+// PlaySound wrapper to the incompatible PlaySoundA API.
+#undef PlaySound
+#endif
 #endif
 #include <GL/gl.h>
 #include <GL/glext.h>

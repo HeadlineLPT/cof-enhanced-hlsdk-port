@@ -18,10 +18,19 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
+#if _WIN32
+#define HSPRITE HSPRITE_win32
+#include <windows.h>
+#undef HSPRITE
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#endif
+
 void IrrKlangPlayMP3( const char *pszFile );
 void IrrKlangSetLoop( bool bLoop );
 
-const char *GetVersion();
+const char *GetCoFVersion();
 
 CGameMenu::CGameMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 {
@@ -92,7 +101,7 @@ CGameMenu::CGameMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 	m_pVersionLabel->setBgColor( 0, 0, 0, 255 );
 	m_pVersionLabel->setFgColor( 255, 255, 255, 0 );
 	m_pVersionLabel->setVisible( true );
-	m_pVersionLabel->setText( GetVersion() );
+	m_pVersionLabel->setText( GetCoFVersion() );
 	m_pVersionLabel->setContentAlignment( Label::a_west );
 
 	m_pNewGameImage->getSize( wide, tall );
@@ -419,7 +428,7 @@ void CGameMenu::ActionSignal( int cmd )
 	}
 }
 
-const char *GetVersion()
+const char *GetCoFVersion()
 {
 	return "1.6a";
 }

@@ -15,6 +15,10 @@
 
 #include "image.h"
 
+#if defined(_WIN32)
+#include <io.h>
+#endif
+
 extern engine_studio_api_t IEngineStudio;
 
 char szImageTypes[][5] =

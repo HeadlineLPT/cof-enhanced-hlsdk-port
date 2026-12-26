@@ -33,6 +33,10 @@
 
 double sqrt(double x);
 
+// pm_math.c provides the C symbol vec3_origin. C++ client files see vec3_t as
+// the Vector class, so provide the matching C++ object for those references.
+vec3_t vec3_origin( 0, 0, 0 );
+
 float Length(const float *v)
 {
 	int		i;
@@ -129,4 +133,3 @@ HSPRITE LoadSprite(const char *pszName)
 
 	return SPR_Load(sz);
 }
-

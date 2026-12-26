@@ -7,7 +7,9 @@
 
 #include "hud.h"
 #include "cl_util.h"
+#define HSPRITE HSPRITE_win32
 #include "windows.h"
+#undef HSPRITE
 #include "log.h"
 #include <stdio.h>
 

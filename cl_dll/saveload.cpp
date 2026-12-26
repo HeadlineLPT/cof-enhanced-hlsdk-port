@@ -18,6 +18,18 @@
 #include "client_port.h"
 #include <time.h>
 
+#if defined(_WIN32)
+#ifdef fabs
+#undef fabs
+#endif
+#define HSPRITE HSPRITE_win32
+#include <windows.h>
+#undef HSPRITE
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#endif
+
 extern int iMenuMode;
 
 void IrrKlangStop( float flFadeTime );

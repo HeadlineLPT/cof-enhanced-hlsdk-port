@@ -16,6 +16,12 @@
 #include <string.h>
 #include <stdio.h>
 
+#if defined(_WIN32)
+#define HSPRITE HSPRITE_win32
+#include <windows.h>
+#undef HSPRITE
+#endif
+
 
 extern bool		g_bHandsLoaded;
 extern bool		bWheelchairLock;
