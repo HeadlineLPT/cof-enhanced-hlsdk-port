@@ -110,37 +110,87 @@ void CNoteDocument::ClearString( char *str )
 		str[i] = 0;
 }
 
-int CNoteDocument::CountLines()
+// A note page's text lives in notes/<name>.txt under the game directory. A
+// compatibility layer can expose the base game's notes folder only through the
+// engine search path (COM_LoadFile); std::ifstream then fails and the page
+// shows its picture without its text. Read the plain file first, then fall
+// back to the engine's file loader.
+static bool RcNoteReadLines( const char *pszText, std::vector<std::string> &lines )
 {
-	char szPath[256];
+	lines.clear();
+	if ( !pszText || !*pszText )
+		return false;
 
+	char szPath[512];
 	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
 	strcat( szPath, "/notes/" );
+	strncat( szPath, pszText, sizeof( szPath ) - strlen( szPath ) - 1 );
+
+	{
+		std::ifstream file( szPath );
+		std::string line;
+		while ( std::getline( file, line ) )
+			lines.push_back( line );
+	}
+	if ( !lines.empty() )
+		return true;
+
+	// Engine search path: the game directory, then the base game folder.
+	char szName[256];
+	strcpy( szName, "notes/" );
+	strncat( szName, pszText, sizeof( szName ) - strlen( szName ) - 1 );
+
+	int length = 0;
+	char *pData = (char *)gEngfuncs.COM_LoadFile( szName, 5, &length );
+	if ( !pData )
+		return false;
+
+	std::string line;
+	for ( int i = 0; i < length; i++ )
+	{
+		const char ch = pData[i];
+		if ( ch == '\0' )
+			break;
+		if ( ch == '\r' )
+			continue;
+		if ( ch == '\n' )
+		{
+			lines.push_back( line );
+			line.clear();
+			continue;
+		}
+		line.push_back( ch );
+	}
+	if ( !line.empty() )
+		lines.push_back( line );
+
+	gEngfuncs.COM_FreeFile( pData );
+	return !lines.empty();
+}
+
+int CNoteDocument::CountLines()
+{
+	const char *pszText = "";
 
 	switch ( m_iPage )
 	{
 	case 1:
-		strcat( szPath, m_szText1 );
+		pszText = m_szText1;
 		break;
 	case 2:
-		strcat( szPath, m_szText2 );
+		pszText = m_szText2;
 		break;
 	case 3:
-		strcat( szPath, m_szText3 );
+		pszText = m_szText3;
 		break;
 	case 4:
-		strcat( szPath, m_szText4 );
+		pszText = m_szText4;
 		break;
 	}
 
-	std::ifstream file( szPath );
-	std::string line;
 	std::vector<std::string> lines;
-
-	while ( std::getline( file, line ) )
-		lines.push_back( line );
-
-	return lines.size();
+	RcNoteReadLines( pszText, lines );
+	return (int)lines.size();
 }
 
 void CNoteDocument::Initialize()
@@ -200,6 +250,8 @@ int MsgNoteDoc( const char *pszName, int iSize, void *pbuf )
 		strcpy( szText3, READ_STRING() );
 		strcpy( szText4, READ_STRING() );
 		strcpy( gViewPort->m_pNoteDocument->m_szSound, READ_STRING() );
+
+		gEngfuncs.Con_Printf( "[rc6] NoteDoc image1='%s' text1='%s' sound='%s'\n", gViewPort->m_pNoteDocument->m_szImage1, szText1, gViewPort->m_pNoteDocument->m_szSound );
 
 		int iLanguage = CVAR_GET_FLOAT( "cof_subtitlelanguage" );
 
@@ -353,53 +405,37 @@ int MsgNoteDoc( const char *pszName, int iSize, void *pbuf )
 
 void CNoteDocument::NextLine()
 {
-	char szPath[256];
-
-	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
-	strcat( szPath, "/notes/" );
+	const char *pszText = "";
 
 	switch ( m_iPage )
 	{
 	case 1:
-		strcat( szPath, m_szText1 );
+		pszText = m_szText1;
 		break;
 	case 2:
-		strcat( szPath, m_szText2 );
+		pszText = m_szText2;
 		break;
 	case 3:
-		strcat( szPath, m_szText3 );
+		pszText = m_szText3;
 		break;
 	case 4:
-		strcat( szPath, m_szText4 );
+		pszText = m_szText4;
 		break;
 	}
 
-	std::ifstream file( szPath );
-	std::string line;
-	std::string strUnused;
+	std::vector<std::string> lines;
+	RcNoteReadLines( pszText, lines );
 
 	m_iLine++;
 
-	if ( m_iLine > CountLines() )
+	if ( m_iLine > (int)lines.size() )
 		m_iLine = 1;
 
-	line = m_iLine;
-
-	int i = 1;
-
-	while ( std::getline( file, line ) )
+	if ( m_iLine >= 1 && m_iLine <= (int)lines.size() )
 	{
-		if ( i == m_iLine )
-		{
-			char szLine[256];
-			strcpy( szLine, line.c_str() );
-			szLine[line.length()] = 0;
-
-			m_bTitle = ( i == 1 );
-			strcpy( m_szLine, szLine );
-		}
-
-		i++;
+		m_bTitle = ( m_iLine == 1 );
+		strncpy( m_szLine, lines[m_iLine - 1].c_str(), sizeof( m_szLine ) - 1 );
+		m_szLine[sizeof( m_szLine ) - 1] = 0;
 	}
 }
 
@@ -450,53 +486,37 @@ void NoteDocInit()
 
 void CNoteDocument::PrevLine()
 {
-	char szPath[256];
-
-	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
-	strcat( szPath, "/notes/" );
+	const char *pszText = "";
 
 	switch ( m_iPage )
 	{
 	case 1:
-		strcat( szPath, m_szText1 );
+		pszText = m_szText1;
 		break;
 	case 2:
-		strcat( szPath, m_szText2 );
+		pszText = m_szText2;
 		break;
 	case 3:
-		strcat( szPath, m_szText3 );
+		pszText = m_szText3;
 		break;
 	case 4:
-		strcat( szPath, m_szText4 );
+		pszText = m_szText4;
 		break;
 	}
 
-	std::ifstream file( szPath );
-	std::string line;
-	std::string strUnused;
+	std::vector<std::string> lines;
+	RcNoteReadLines( pszText, lines );
 
 	m_iLine--;
 
 	if ( m_iLine <= 0 )
-		m_iLine = CountLines();
+		m_iLine = (int)lines.size();
 
-	line = m_iLine;
-
-	int i = 1;
-
-	while ( std::getline( file, line ) )
+	if ( m_iLine >= 1 && m_iLine <= (int)lines.size() )
 	{
-		if ( i == m_iLine )
-		{
-			char szLine[256];
-			strcpy( szLine, line.c_str() );
-			szLine[line.length()] = 0;
-
-			m_bTitle = ( i == 1 );
-			strcpy( m_szLine, szLine );
-		}
-
-		i++;
+		m_bTitle = ( m_iLine == 1 );
+		strncpy( m_szLine, lines[m_iLine - 1].c_str(), sizeof( m_szLine ) - 1 );
+		m_szLine[sizeof( m_szLine ) - 1] = 0;
 	}
 }
 
@@ -614,48 +634,32 @@ void CNoteDocument::SetPage( int page )
 
 void CNoteDocument::SetText()
 {
-	char szPath[256];
-
-	strcpy( szPath, gEngfuncs.pfnGetGameDirectory() );
-	strcat( szPath, "/notes/" );
+	const char *pszText = "";
 
 	switch ( m_iPage )
 	{
 	case 1:
-		strcat( szPath, m_szText1 );
+		pszText = m_szText1;
 		break;
 	case 2:
-		strcat( szPath, m_szText2 );
+		pszText = m_szText2;
 		break;
 	case 3:
-		strcat( szPath, m_szText3 );
+		pszText = m_szText3;
 		break;
 	case 4:
-		strcat( szPath, m_szText4 );
+		pszText = m_szText4;
 		break;
 	}
 
-	std::ifstream file( szPath );
-	std::string line;
-	std::string strUnused;
+	std::vector<std::string> lines;
+	RcNoteReadLines( pszText, lines );
 
-	line = m_iLine;
-
-	int i = 1;
-
-	while ( std::getline( file, line ) )
+	if ( m_iLine >= 1 && m_iLine <= (int)lines.size() )
 	{
-		if ( i == m_iLine )
-		{
-			char szLine[256];
-			strcpy( szLine, line.c_str() );
-			szLine[line.length()] = 0;
-
-			m_bTitle = ( i == 1 );
-			strcpy( m_szLine, szLine );
-		}
-
-		i++;
+		m_bTitle = ( m_iLine == 1 );
+		strncpy( m_szLine, lines[m_iLine - 1].c_str(), sizeof( m_szLine ) - 1 );
+		m_szLine[sizeof( m_szLine ) - 1] = 0;
 	}
 }
 

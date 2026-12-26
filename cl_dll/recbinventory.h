@@ -3,6 +3,7 @@
 
 #ifndef _RECBINVENTORY_H
 #define _RECBINVENTORY_H
+#include "rc_inventory.h"
 using namespace vgui;
 
 class CRECBInventory : public CMenuPanel
@@ -19,6 +20,11 @@ public:
 	void SelectItem( int slot );
 	void SetAction( int action );
 	void Update();
+	int InventorySlotForWidget( int widget ) const;
+	int WidgetForInventorySlot( int slot ) const;
+	void RefreshPage();
+	void RefreshInventorySlot( int slot );
+	void SetInventoryPage( int page );
 
 	virtual void setVisible( bool state );
 
@@ -59,6 +65,11 @@ public:
 	int		m_iActionItem1;
 	int		m_iActionItem2;
 	int		m_iHoverItem;
+	int		m_iPage;
+	int		m_iPageCount;
+	ColorButton	*m_pPrevPageButton;
+	ColorButton	*m_pNextPageButton;
+	Label		*m_pPageLabel;
 };
 
 class CRECBInventoryHandler_Command : public ActionSignal

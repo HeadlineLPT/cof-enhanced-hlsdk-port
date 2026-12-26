@@ -7,6 +7,7 @@
 #include "parsemsg.h"
 #include "vgui_TeamFortressViewport.h"
 #include "recbinventory.h"
+#include "rc_inventory.h"
 #include "documents.h"
 #include "hudcontrol.h"
 #include "../game_shared/vgui_loadtga.h"
@@ -14,6 +15,71 @@
 extern intptr_t iWheelchair;
 
 bool g_bInventoryFadeOut;
+
+// m_iHoverItem holds a logical inventory slot (1..active) or one of these
+// quick-slot sentinels. They must not overlap inventory slots 7..18.
+enum
+{
+	RC_HOVER_QUICK1 = 101,
+	RC_HOVER_QUICK2 = 102,
+	RC_HOVER_QUICK3 = 103
+};
+
+// Expanded inventory pager arrow. A stock CommandButton's five-space binding
+// prefix and Label text-image route did not produce a visible glyph in the
+// 30 px cell; paint a pixel chevron with drawFilledRect from paintBackground().
+class CRcPagerArrowButton : public ColorButton
+{
+public:
+	CRcPagerArrowButton( const char *arrow, int x, int y ) : ColorButton( "", x, y, 30, 24, false, false )
+	{
+		m_szArrow[0] = arrow[0];
+		m_szArrow[1] = 0;
+	}
+
+	void SetArrowFont( Font *pFont ) { (void)pFont; }
+
+	void DrawChevron()
+	{
+		const int w = _size[0];
+		const int h = _size[1];
+		const int cx = w / 2;
+		const int cy = h / 2;
+		const int stroke = 3;		// thickness of the chevron stroke
+		const int half = 7;			// vertical half-height of the chevron
+		const bool bLeft = ( m_szArrow[0] == '<' );
+
+		// This VGUI uses the GoldSrc alpha convention: 0 = opaque, 255 = clear.
+		vgui::Panel::drawSetColor( 255, 255, 255, 0 );
+
+		for ( int t = 0; t <= half * 2; t++ )
+		{
+			int d = half - t;
+			if ( d < 0 )
+				d = -d;
+
+			// apex at the middle row; the arms open towards the top/bottom
+			const int x0 = bLeft ? ( cx - 4 + d ) : ( cx + 1 - d );
+			vgui::Panel::drawFilledRect( x0, cy - half + t, x0 + stroke, cy - half + t + 1 );
+		}
+	}
+
+	virtual void paintBackground()
+	{
+		if ( isArmed() )
+		{
+			// 70/255 opaque under the inverted VGUI alpha convention.
+			drawSetColor( 255, 255, 255, 185 );
+			drawFilledRect( 0, 0, _size[0], _size[1] );
+		}
+
+		ColorButton::paintBackground();
+		DrawChevron();
+	}
+
+private:
+	char m_szArrow[2];
+};
 
 void InventorySound( char *pszSound, float flVolume )
 {
@@ -31,6 +97,11 @@ CRECBInventory::CRECBInventory( int iTrans, int iRemoveMe, int x, int y, int wid
 	m_pBackgroundPanel->setBgColor( 0, 0, 0, 0 );
 
 	m_iThree = 0;
+	m_iPage = 0;
+	m_iPageCount = RC_INVENTORY_ACTIVE_POCKET_PAGES;
+	m_pPrevPageButton = NULL;
+	m_pNextPageButton = NULL;
+	m_pPageLabel = NULL;
 
 	m_pBackgroundImage = vgui_LoadTGA( "gfx/vgui/backgroundtoall.tga" );
 	if ( m_pBackgroundImage )
@@ -277,6 +348,40 @@ CRECBInventory::CRECBInventory( int iTrans, int iRemoveMe, int x, int y, int wid
 	m_pObjectiveLabel->setFont( pInventoryFont );
 	m_pObjectiveLabel->setContentAlignment( Label::a_center );
 	m_pObjectiveLabel->setVisible( true );
+
+	// Expanded inventory: page controls for the lower POCKETS row. The label
+	// covers the baked POCKETS heading in both inventory backgrounds.
+	m_pPageLabel = new Label( "POCKETS 1 / 5", 30, 189, 180, 28 );
+	m_pPageLabel->setParent( m_pInventory );
+	m_pPageLabel->setBgColor( 0, 0, 0, 0 );
+	m_pPageLabel->setFgColor( 255, 255, 255, 0 );
+	m_pPageLabel->setFont( pInventoryFont );
+	m_pPageLabel->setContentAlignment( Label::a_west );
+	m_pPageLabel->setPaintBackgroundEnabled( true );
+	m_pPageLabel->setPaintEnabled( true );
+	m_pPageLabel->setVisible( true );
+
+	m_pPrevPageButton = new CRcPagerArrowButton( "<", 216, 189 );
+	m_pPrevPageButton->setParent( m_pInventory );
+	m_pPrevPageButton->addActionSignal( new CRECBInventoryHandler_Command( this, 60 ) );
+	((CRcPagerArrowButton *)m_pPrevPageButton)->SetArrowFont( pInventoryFont );
+	m_pPrevPageButton->setContentAlignment( Label::a_center );
+	m_pPrevPageButton->setUnArmedColor( 255, 255, 255, 0 );
+	m_pPrevPageButton->setArmedColor( 255, 255, 255, 0 );
+	m_pPrevPageButton->setUnArmedBorderColor( 255, 255, 255, 140 );
+	m_pPrevPageButton->setArmedBorderColor( 255, 255, 255, 0 );
+	m_pPrevPageButton->setVisible( false );
+
+	m_pNextPageButton = new CRcPagerArrowButton( ">", 250, 189 );
+	m_pNextPageButton->setParent( m_pInventory );
+	m_pNextPageButton->addActionSignal( new CRECBInventoryHandler_Command( this, 61 ) );
+	((CRcPagerArrowButton *)m_pNextPageButton)->SetArrowFont( pInventoryFont );
+	m_pNextPageButton->setContentAlignment( Label::a_center );
+	m_pNextPageButton->setUnArmedColor( 255, 255, 255, 0 );
+	m_pNextPageButton->setArmedColor( 255, 255, 255, 0 );
+	m_pNextPageButton->setUnArmedBorderColor( 255, 255, 255, 140 );
+	m_pNextPageButton->setArmedBorderColor( 255, 255, 255, 0 );
+	m_pNextPageButton->setVisible( false );
 }
 
 void CRECBInventory::ActionSignal( int cmd )
@@ -294,22 +399,16 @@ void CRECBInventory::ActionSignal( int cmd )
 	case 0:
 		break;
 	case 1:
-		SelectItem( 1 );
-		break;
 	case 2:
-		SelectItem( 2 );
-		break;
 	case 3:
-		SelectItem( 3 );
-		break;
 	case 4:
-		SelectItem( 4 );
-		break;
 	case 5:
-		SelectItem( 5 );
-		break;
 	case 6:
-		SelectItem( 6 );
+		{
+			const int slot = InventorySlotForWidget( cmd - 1 );
+			if ( slot > 0 )
+				SelectItem( slot );
+		}
 		break;
 	case 7:
 		SetAction( 1 );
@@ -344,6 +443,20 @@ void CRECBInventory::ActionSignal( int cmd )
 			gViewPort->UpdateCursorState();
 		}
 		break;
+	case 60:
+		if ( m_iPage > 0 )
+		{
+			gEngfuncs.pfnPlaySoundByName( "inventory/inventory_click.wav", 1 );
+			SetInventoryPage( m_iPage - 1 );
+		}
+		break;
+	case 61:
+		if ( m_iPage < m_iPageCount - 1 )
+		{
+			gEngfuncs.pfnPlaySoundByName( "inventory/inventory_click.wav", 1 );
+			SetInventoryPage( m_iPage + 1 );
+		}
+		break;
 	case 50:
 		sprintf( szCmd, "inventoryequip %i\n", m_iSelected );
 		gEngfuncs.pfnServerCmd( szCmd );
@@ -354,9 +467,12 @@ void CRECBInventory::ActionSignal( int cmd )
 	case 51:
 		{
 			int x, y;
+			const int widget = WidgetForInventorySlot( m_iSelected );
+			if ( widget < 0 )
+				break;
 
 			m_iCombine = m_iSelected;
-			m_pItemButtons[m_iSelected - 1]->getPos( x, y );
+			m_pItemButtons[widget]->getPos( x, y );
 			m_iSelectionAlpha = 255;
 			g_bInventoryFadeOut = true;
 			m_pMenuImage->setVisible( false );
@@ -376,9 +492,12 @@ void CRECBInventory::ActionSignal( int cmd )
 	case 53:
 		{
 			int x, y;
+			const int widget = WidgetForInventorySlot( m_iSelected );
+			if ( widget < 0 )
+				break;
 
 			m_iDualWield = m_iSelected;
-			m_pItemButtons[m_iSelected - 1]->getPos( x, y );
+			m_pItemButtons[widget]->getPos( x, y );
 			m_iSelectionAlpha = 255;
 			g_bInventoryFadeOut = true;
 			m_pSelection->setPos( x, y );
@@ -454,6 +573,130 @@ void CRECBInventory::ClearItems()
 	m_iActionItem2 = 0;
 	m_iActionItem1 = 0;
 	m_iHoverItem = 0;
+}
+
+int CRECBInventory::InventorySlotForWidget( int widget ) const
+{
+	if ( widget < 0 || widget >= RC_INVENTORY_LEGACY_SLOTS )
+		return 0;
+
+	if ( widget < RC_INVENTORY_BAG_SLOTS )
+		return widget + 1;
+
+	int slot = RC_INVENTORY_BAG_SLOTS + 1 + m_iPage * RC_INVENTORY_POCKET_PAGE_SIZE + ( widget - RC_INVENTORY_BAG_SLOTS );
+
+	if ( slot > RC_INVENTORY_ACTIVE_SLOTS )
+		return 0;
+
+	return slot;
+}
+
+int CRECBInventory::WidgetForInventorySlot( int slot ) const
+{
+	if ( slot < 1 || slot > RC_INVENTORY_ACTIVE_SLOTS )
+		return -1;
+
+	if ( slot <= RC_INVENTORY_BAG_SLOTS )
+		return slot - 1;
+
+	int page = ( slot - RC_INVENTORY_BAG_SLOTS - 1 ) / RC_INVENTORY_POCKET_PAGE_SIZE;
+	if ( page != m_iPage )
+		return -1;
+
+	return RC_INVENTORY_BAG_SLOTS + ( slot - RC_INVENTORY_BAG_SLOTS - 1 ) % RC_INVENTORY_POCKET_PAGE_SIZE;
+}
+
+void CRECBInventory::RefreshPage()
+{
+	// The server enables the extra pockets only in single player. Use the
+	// engine's synchronous max-client count, not Inventory user messages:
+	// those can arrive before the panel exists or be reset by ResetHUD.
+	m_iPageCount = gEngfuncs.GetMaxClients() > 1 ? 1 : RC_INVENTORY_ACTIVE_POCKET_PAGES;
+	if ( m_iPageCount < 1 )
+		m_iPageCount = 1;
+	if ( m_iPage < 0 )
+		m_iPage = 0;
+	if ( m_iPage >= m_iPageCount )
+		m_iPage = m_iPageCount - 1;
+
+	const bool bPaged = !m_iThree && m_iPageCount > 1;
+	const char *pszLevel = gEngfuncs.pfnGetLevelName();
+	const bool bCofLayout = pszLevel && strstr( pszLevel, "cof_" );
+
+	if ( m_pPageLabel )
+	{
+		char szPage[32];
+		sprintf( szPage, "POCKETS  %d / %d", m_iPage + 1, m_iPageCount );
+		// The cof_ background has a 23 px gap between its rows; the regular
+		// background has a wider gap and a baked POCKETS heading to cover.
+		m_pPageLabel->setPos( 30, bCofLayout ? 190 : 188 );
+		m_pPageLabel->setSize( 180, bCofLayout ? 22 : 32 );
+		m_pPageLabel->setText( szPage );
+		m_pPageLabel->setFgColor( 255, 255, 255, 0 );
+		m_pPageLabel->setVisible( bPaged );
+	}
+	if ( m_pPrevPageButton )
+	{
+		m_pPrevPageButton->setPos( 216, 190 );
+		m_pPrevPageButton->setSize( 30, bCofLayout ? 22 : 24 );
+		m_pPrevPageButton->setVisible( bPaged && m_iPage > 0 );
+	}
+	if ( m_pNextPageButton )
+	{
+		m_pNextPageButton->setPos( 250, 190 );
+		m_pNextPageButton->setSize( 30, bCofLayout ? 22 : 24 );
+		m_pNextPageButton->setVisible( bPaged && m_iPage < m_iPageCount - 1 );
+	}
+
+	for ( int widget = 0; widget < RC_INVENTORY_LEGACY_SLOTS; widget++ )
+	{
+		const bool bVisible = !( m_iThree && widget >= RC_INVENTORY_BAG_SLOTS );
+		const int slot = bVisible ? InventorySlotForWidget( widget ) : 0;
+
+		if ( m_pItemButtons[widget] )
+			m_pItemButtons[widget]->setVisible( bVisible );
+
+		if ( !m_pItemImages[widget] )
+			continue;
+
+		char *pszItem = (char *)"";
+		if ( slot > 0 )
+			pszItem = gHUD.GetSlotItem( slot );
+		if ( pszItem && strlen( pszItem ) > 1 )
+			m_pItemImages[widget]->setImage( vgui_LoadTGA( gHUD.CheckItem( "inventory_picture", pszItem ) ) );
+		else
+			m_pItemImages[widget]->setImage( NULL );
+	}
+}
+
+void CRECBInventory::RefreshInventorySlot( int slot )
+{
+	if ( WidgetForInventorySlot( slot ) >= 0 )
+		RefreshPage();
+}
+
+void CRECBInventory::SetInventoryPage( int page )
+{
+	if ( page < 0 || page >= m_iPageCount || page == m_iPage )
+		return;
+
+	m_iPage = page;
+	gEngfuncs.Con_Printf( "[rc9] inventory page %d/%d\n", m_iPage + 1, m_iPageCount );
+	m_iSelected = 0;
+	m_iCombine = 0;
+	m_iDualWield = 0;
+	m_iAction = 0;
+	m_iActionItem1 = 0;
+	m_iActionItem2 = 0;
+	m_iHoverItem = 0;
+	g_bInventoryFadeOut = false;
+
+	if ( m_pMenuImage )
+		m_pMenuImage->setVisible( false );
+	if ( m_pSelection )
+		m_pSelection->setVisible( false );
+
+	RefreshPage();
 }
 
 void CRECBInventory::DoAction( int slot )
@@ -779,6 +1022,9 @@ void CRECBInventory::SelectItem( int slot )
 			{
 				int x, y, wide, tall;
 				bool bItem = false;
+				const int widget = WidgetForInventorySlot( slot );
+				if ( widget < 0 )
+					return;
 
 				m_iSelected = slot;
 				gEngfuncs.pfnPlaySoundByName( "inventory/inventory_toggle.wav", 1 );
@@ -786,8 +1032,8 @@ void CRECBInventory::SelectItem( int slot )
 				if ( !strstr( gHUD.GetSlotItem( m_iSelected ), "weapon_" ) )
 					bItem = true;
 
-				m_pItemButtons[m_iSelected - 1]->getPos( x, y );
-				m_pItemButtons[m_iSelected - 1]->getSize( wide, tall );
+				m_pItemButtons[widget]->getPos( x, y );
+				m_pItemButtons[widget]->getSize( wide, tall );
 				x += wide;
 				m_pMenuButtons[0]->getSize( wide, tall );
 
@@ -921,6 +1167,7 @@ void CRECBInventory::Update()
 	}
 
 	m_pBackgroundPanel->setBgColor( 0, 0, 0, 0 );
+	RefreshPage();
 }
 
 void VGUI_QSlotInit()
@@ -1019,6 +1266,7 @@ void CRECBInventory::setVisible( bool state )
 	}
 
 	Panel::setVisible( state );
+	RefreshPage();
 }
 
 void CRECBInventory::solve()
@@ -1091,65 +1339,71 @@ void CRECBInventory::solve()
 		if ( m_pPopupImage->isVisible() )
 			m_pPopupImage->setVisible( false );
 
-		for ( i = 1; i <= 6; i++ )
+		for ( i = 0; i < RC_INVENTORY_LEGACY_SLOTS; i++ )
 		{
-			if ( m_pItemButtons[i - 1]->isArmed() && strlen( gHUD.GetSlotItem( i ) ) > 1 )
+			const int slot = InventorySlotForWidget( i );
+			if ( slot <= 0 )
+				continue;
+
+			if ( m_pItemButtons[i]->isArmed() && strlen( gHUD.GetSlotItem( slot ) ) > 1 )
 			{
-				m_pItemImages[8]->setImage( vgui_LoadTGA( gHUD.CheckItem( "check_picture", gHUD.GetSlotItem( i ) ) ) );
-				m_iHoverItem = i;
+				m_pItemImages[8]->setImage( vgui_LoadTGA( gHUD.CheckItem( "check_picture", gHUD.GetSlotItem( slot ) ) ) );
+				m_iHoverItem = slot;
 			}
 		}
 
-		if ( m_pQuickSlot1Button->isArmed() && m_iHoverItem != 7 && strlen( gHUD.m_szInventoryWeapon1 ) > 1 )
+		if ( m_pQuickSlot1Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK1 && strlen( gHUD.m_szInventoryWeapon1 ) > 1 )
 		{
-			m_iHoverItem = 7;
+			m_iHoverItem = RC_HOVER_QUICK1;
 			m_pItemImages[8]->setImage( vgui_LoadTGA( gHUD.CheckItem( "check_picture", gHUD.m_szInventoryWeapon1 ) ) );
 		}
 
-		if ( m_pQuickSlot2Button->isArmed() && m_iHoverItem != 8 && strlen( gHUD.m_szInventoryWeapon2 ) > 1 )
+		if ( m_pQuickSlot2Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK2 && strlen( gHUD.m_szInventoryWeapon2 ) > 1 )
 		{
-			m_iHoverItem = 8;
+			m_iHoverItem = RC_HOVER_QUICK2;
 			m_pItemImages[8]->setImage( vgui_LoadTGA( gHUD.CheckItem( "check_picture", gHUD.m_szInventoryWeapon2 ) ) );
 		}
 
-		if ( m_pQuickSlot3Button->isArmed() && m_iHoverItem != 9 && strlen( gHUD.m_szInventoryWeapon3 ) > 1 )
+		if ( m_pQuickSlot3Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK3 && strlen( gHUD.m_szInventoryWeapon3 ) > 1 )
 		{
-			m_iHoverItem = 9;
+			m_iHoverItem = RC_HOVER_QUICK3;
 			m_pItemImages[8]->setImage( vgui_LoadTGA( gHUD.CheckItem( "check_picture", gHUD.m_szInventoryWeapon3 ) ) );
 		}
 
-		if ( m_iHoverItem >= 1 && m_iHoverItem <= 6 && !m_pItemButtons[m_iHoverItem - 1]->isArmed() )
+		const int hoverWidget = WidgetForInventorySlot( m_iHoverItem );
+		if ( m_iHoverItem >= 1 && m_iHoverItem <= RC_INVENTORY_ACTIVE_SLOTS &&
+			( hoverWidget < 0 || !m_pItemButtons[hoverWidget]->isArmed() ) )
 		{
 			m_pItemImages[8]->setImage( NULL );
 			m_iHoverItem = 0;
 		}
 
-		if ( m_iHoverItem == 7 && !m_pQuickSlot1Button->isArmed() )
+		if ( m_iHoverItem == RC_HOVER_QUICK1 && !m_pQuickSlot1Button->isArmed() )
 		{
 			m_pItemImages[8]->setImage( NULL );
 			m_iHoverItem = 0;
 		}
 
-		if ( m_iHoverItem == 8 && !m_pQuickSlot2Button->isArmed() )
+		if ( m_iHoverItem == RC_HOVER_QUICK2 && !m_pQuickSlot2Button->isArmed() )
 		{
 			m_pItemImages[8]->setImage( NULL );
 			m_iHoverItem = 0;
 		}
 
-		if ( m_iHoverItem == 9 && !m_pQuickSlot3Button->isArmed() )
+		if ( m_iHoverItem == RC_HOVER_QUICK3 && !m_pQuickSlot3Button->isArmed() )
 		{
 			m_pItemImages[8]->setImage( NULL );
 			m_iHoverItem = 0;
 		}
 
-		if ( m_pQuickSlot1Button->isArmed() && m_iHoverItem != 7 )
-			m_iHoverItem = 7;
+		if ( m_pQuickSlot1Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK1 )
+			m_iHoverItem = RC_HOVER_QUICK1;
 
-		if ( m_pQuickSlot2Button->isArmed() && m_iHoverItem != 8 )
-			m_iHoverItem = 8;
+		if ( m_pQuickSlot2Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK2 )
+			m_iHoverItem = RC_HOVER_QUICK2;
 
-		if ( m_pQuickSlot3Button->isArmed() && m_iHoverItem != 9 )
-			m_iHoverItem = 9;
+		if ( m_pQuickSlot3Button->isArmed() && m_iHoverItem != RC_HOVER_QUICK3 )
+			m_iHoverItem = RC_HOVER_QUICK3;
 	}
 
 	Panel::solve();

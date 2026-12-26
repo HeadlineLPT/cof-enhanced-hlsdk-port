@@ -28,6 +28,7 @@
 #include "wrect.h"
 #include "cl_dll.h"
 #include "ammo.h"
+#include "rc_inventory.h"
 
 #define DHN_DRAWZERO 1
 #define DHN_2DIGITS  2
@@ -825,6 +826,9 @@ public:
 	char	m_szInventoryItem4[128];
 	char	m_szInventoryItem5[128];
 	char	m_szInventoryItem6[128];
+	// Expanded inventory: logical slots 7..18. The six retail fields stay in
+	// place so the physical VGUI code and their meanings are unchanged.
+	char	m_szInventoryExtra[RC_INVENTORY_EXTRA_SLOTS][128];
 	char	m_szInventoryWeapon1[128];
 	char	m_szInventoryWeapon2[128];
 	char	m_szInventoryWeapon3[128];
@@ -1053,4 +1057,3 @@ extern int g_iTeamNumber;
 extern int g_iUser1;
 extern int g_iUser2;
 extern int g_iUser3;
-

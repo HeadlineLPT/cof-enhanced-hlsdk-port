@@ -9,6 +9,8 @@
 #include "player.h"
 #include "weapons.h"
 
+extern int gmsgAddNote;
+
 static CBasePlayer *RcnhTestPlayer( void )
 {
 	edict_t *pEdict = g_engfuncs.pfnPEntityOfEntIndex( 1 );
@@ -104,12 +106,87 @@ static void RcnhTestPullHidden_f( void )
 		iAmmo, bPulled, pPlayer->m_rgAmmo[iAmmo], pPlayer->rcExtraAmmo[iAmmo] );
 }
 
+static void RcnhTestFillInventory_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	static const char *s_scripts[RC_INVENTORY_CAPACITY] =
+	{
+		"apartmentkey", "backdoorkey", "basementkey", "card", "cassettetape", "cc2carkey",
+		"citysewerkey", "classkey", "cleaver", "doorknob", "entrancekey", "exitkey",
+		"firekey", "foot", "fsewerkey", "fuse", "gascan", "gatekey1"
+	};
+
+	for ( int i = 1; i <= RC_INVENTORY_CAPACITY; i++ )
+		pPlayer->ClearOutSlot( i, 0 );
+
+	int iAdded = 0;
+	for ( int i = 0; i < RC_INVENTORY_CAPACITY; i++ )
+	{
+		char szScript[128];
+		snprintf( szScript, sizeof( szScript ), "inventoryitems/%s.txt", s_scripts[i] );
+		if ( pPlayer->AddItemToInventory( MAKE_STRING( szScript ), MAKE_STRING( "models/items/rcnh_item.mdl" ), MAKE_STRING( "item_key" ) ) )
+			iAdded++;
+	}
+
+	RcDbgTrace( "[rcenh_test] fill_inventory activeSlots=%d added=%d expected=%d\n", pPlayer->RcInventoryActiveSlots(), iAdded, RC_INVENTORY_ACTIVE_SLOTS );
+}
+
+static void RcnhTestCodeNote_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const int iNote = 12;
+	const int iCode = 1234;
+
+	strcpy( pPlayer->documentsstruct[iNote].note1, "rcnhcodetest" );
+	strcpy( pPlayer->documentsstruct[iNote].note2, "" );
+	strcpy( pPlayer->documentsstruct[iNote].note3, "" );
+	strcpy( pPlayer->documentsstruct[iNote].note4, "" );
+	strcpy( pPlayer->documentsstruct[iNote].page1, "rcnhcodetest" );
+	strcpy( pPlayer->documentsstruct[iNote].page2, "" );
+	strcpy( pPlayer->documentsstruct[iNote].page3, "" );
+	strcpy( pPlayer->documentsstruct[iNote].page4, "" );
+	strcpy( pPlayer->documentsstruct[iNote].turnsound, "notes/note_turn1.wav" );
+	strcpy( pPlayer->documentsstruct[iNote].title, "RC test code note" );
+	strcpy( pPlayer->documentsstruct[iNote].label, "RC code note" );
+	pPlayer->rcDocHidden[iNote] = 1;
+	pPlayer->rcDocCode[iNote] = iCode;
+	pPlayer->rcDocCodeSource[iNote] = 1;
+
+	MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
+		WRITE_BYTE( iNote );
+		WRITE_BYTE( 1 );
+		WRITE_SHORT( iCode );
+		WRITE_BYTE( 1 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].note1 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].note2 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].note3 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].note4 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].page1 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].page2 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].page3 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].page4 );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].turnsound );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].title );
+		WRITE_STRING( pPlayer->documentsstruct[iNote].label );
+	MESSAGE_END();
+
+	RcDbgTrace( "[rcenh_test] code_note slot=%d hidden=1 code=%d source=1 note1='%s'\n", iNote, iCode, pPlayer->documentsstruct[iNote].note1 );
+}
+
 void RcnhRegisterServerTests( void )
 {
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_pickup", RcnhTestHiddenPickup_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_ammo_only", RcnhTestAmmoOnly_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_slots", RcnhTestSlots_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_pull_hidden", RcnhTestPullHidden_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_fill_inventory", RcnhTestFillInventory_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_code_note", RcnhTestCodeNote_f );
 }
 
 #endif

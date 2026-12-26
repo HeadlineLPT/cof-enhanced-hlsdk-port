@@ -168,13 +168,18 @@ void CDocuments::setVisible( bool state )
 {
 	if ( state )
 	{
+		int iRcRows = 0;
 		for ( int i = 1; i <= MAX_DOCUMENTS; i++ )
 		{
 			if ( strlen( gHUD.m_Notes[i].szLine[4] ) > 1 )
+			{
 				m_pNote[i]->setVisible( true );
+				iRcRows++;
+			}
 			else
 				m_pNote[i]->setVisible( false );
 		}
+		gEngfuncs.Con_Printf( "[rc6] Documents setVisible rows=%d\n", iRcRows );
 
 		cl_entity_t *pPlayer = gEngfuncs.GetLocalPlayer();
 		if ( pPlayer )

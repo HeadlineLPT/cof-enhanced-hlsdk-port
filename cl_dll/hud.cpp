@@ -1556,7 +1556,13 @@ char *CHud::GetSlotItem( int iSlot )
 		return m_szInventoryItem6;
 	}
 
-	return "";
+	if ( iSlot > RC_INVENTORY_LEGACY_SLOTS && iSlot <= RC_INVENTORY_CAPACITY )
+		return m_szInventoryExtra[iSlot - RC_INVENTORY_LEGACY_SLOTS - 1];
+
+	// Writable scratch for an out-of-range caller; MsgFunc_Inventory validates
+	// before copying, so malformed network data never reaches client storage.
+	static char s_szRcInventoryInvalid[1] = { 0 };
+	return s_szRcInventoryInvalid;
 }
 
 int CHud::PlusUnknown5590( int iValue )

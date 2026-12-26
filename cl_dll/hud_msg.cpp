@@ -422,7 +422,7 @@ int CHud :: MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf )
 
 	if ( gViewPort && gViewPort->m_pRECBInventory )
 	{
-		for ( int i = 1; i <= 6; i++ )
+		for ( int i = 1; i <= RC_INVENTORY_CAPACITY; i++ )
 			GetSlotItem( i )[0] = 0;
 
 		gViewPort->m_pRECBInventory->ClearItems();
@@ -989,10 +989,8 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
 	if ( iNote < 1 || iNote > 16 )
 		return 1;
 
-	if ( iHidden && gViewPort && gViewPort->m_pDocuments )
-		gViewPort->m_pDocuments->m_iHidden[iNote] = 1;
-	else
-		gViewPort->m_pDocuments->m_iHidden[iNote] = 0;
+	if ( gViewPort && gViewPort->m_pDocuments )
+		gViewPort->m_pDocuments->m_iHidden[iNote] = iHidden ? 1 : 0;
 
 	FieldCopy( m_Notes[iNote].szLine[4], sizeof( m_Notes[iNote].szLine[4] ), READ_STRING() );
 	FieldCopy( m_Notes[iNote].szLine[5], sizeof( m_Notes[iNote].szLine[5] ), READ_STRING() );
@@ -1005,6 +1003,8 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
 	FieldCopy( m_Notes[iNote].szText1, sizeof( m_Notes[iNote].szText1 ), READ_STRING() );
 	FieldCopy( m_Notes[iNote].szText2, sizeof( m_Notes[iNote].szText2 ), READ_STRING() );
 	FieldCopy( m_Notes[iNote].szText3, sizeof( m_Notes[iNote].szText3 ), READ_STRING() );
+
+	gEngfuncs.Con_Printf( "[rc6] AddNote i=%d hidden=%d code=%d src=%d note1='%s' label='%s'\n", iNote, iHidden, iCode, iCodeSource, m_Notes[iNote].szLine[4], m_Notes[iNote].szText3 );
 
 	if ( iCode && iCodeSource )
 	{
@@ -1062,7 +1062,10 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
 			int x, y;
 			int noteWide, noteTall;
 			int digitWide, digitTall;
-			gViewPort->m_pDocuments->m_pCodeDigit1[iNote]->getPos( x, y );
+			// Anchor the digits to the note panel. Using the first digit's own
+			// position moved the whole group one note-width further right on
+			// every AddNote resend of the same code note.
+			gViewPort->m_pDocuments->m_pNote[iNote]->getPos( x, y );
 			gViewPort->m_pDocuments->m_pNote[iNote]->getSize( noteWide, noteTall );
 			gViewPort->m_pDocuments->m_pCodeDigit1[iNote]->getSize( digitWide, digitTall );
 
@@ -1076,6 +1079,15 @@ int CHud :: MsgFunc_AddNote( const char *pszName, int iSize, void *pbuf )
 			gViewPort->m_pDocuments->m_pCodeDigit3[iNote]->setVisible( true );
 			gViewPort->m_pDocuments->m_pCodeDigit4[iNote]->setVisible( true );
 		}
+	}
+	else if ( gViewPort && gViewPort->m_pDocuments )
+	{
+		// No code for this note (ordinary archived note, or a legacy save whose
+		// code state was lost): clear stale digits from an earlier AddNote.
+		gViewPort->m_pDocuments->m_pCodeDigit1[iNote]->setVisible( false );
+		gViewPort->m_pDocuments->m_pCodeDigit2[iNote]->setVisible( false );
+		gViewPort->m_pDocuments->m_pCodeDigit3[iNote]->setVisible( false );
+		gViewPort->m_pDocuments->m_pCodeDigit4[iNote]->setVisible( false );
 	}
 
 	if ( gViewPort && gViewPort->m_pDocuments && !iHidden )
@@ -1417,12 +1429,25 @@ int CHud :: MsgFunc_Inventory( const char *pszName, int iSize, void *pbuf )
 
 	int iSlot = READ_BYTE();
 	int iReset = READ_BYTE();
-	strncpy( szItem, READ_STRING(), 128 );
+	FieldCopy( szItem, sizeof( szItem ), READ_STRING() );
 	int iThree = READ_BYTE();
 	int iSilent = READ_BYTE();
 	int iTactical = READ_BYTE();
 
-	strcpy( GetSlotItem( iSlot ), szItem );
+	// Expanded inventory: the retail three-slot background is for story co-op
+	// only. Single player keeps BAG + POCKETS and the five-page pager after the
+	// train-crash bag loss, even if an older save/message still carries the
+	// three-slot flag. maxClients is authoritative and synchronous.
+	if ( gEngfuncs.GetMaxClients() <= 1 )
+		iThree = 0;
+
+	if ( iSlot < 1 || iSlot > RC_INVENTORY_CAPACITY )
+	{
+		gEngfuncs.Con_DPrintf( "Inventory message: invalid slot %i\n", iSlot );
+		return 1;
+	}
+
+	FieldCopy( GetSlotItem( iSlot ), 128, szItem );
 
 	if ( !gViewPort || !gViewPort->m_pRECBInventory )
 		return 1;
@@ -1463,10 +1488,10 @@ int CHud :: MsgFunc_Inventory( const char *pszName, int iSize, void *pbuf )
 
 	if ( iSlot )
 	{
+		gViewPort->m_pRECBInventory->RefreshInventorySlot( iSlot );
+
 		if ( strlen( gHUD.GetSlotItem( iSlot ) ) > 1 )
 		{
-			gViewPort->m_pRECBInventory->m_pItemImages[iSlot - 1]->setImage( vgui_LoadTGA( CheckItem( "inventory_picture", GetSlotItem( iSlot ) ) ) );
-
 			char *pszNiceName = CheckItem( "nice_name", szItem );
 			if ( pszNiceName )
 			{
@@ -1489,20 +1514,20 @@ int CHud :: MsgFunc_Inventory( const char *pszName, int iSize, void *pbuf )
 				}
 			}
 		}
-		else
-		{
-			gViewPort->m_pRECBInventory->m_pItemImages[iSlot - 1]->setImage( NULL );
-		}
 	}
+
+	const int tacticalSlots = gViewPort->m_pRECBInventory->m_iThree
+		? RC_INVENTORY_BAG_SLOTS
+		: RC_INVENTORY_ACTIVE_SLOTS;
 
 	if ( iTactical )
 	{
-		for ( int i = 1; i <= 6; i++ )
+		for ( int i = 1; i <= tacticalSlots; i++ )
 		{
 			if ( !strcmp( "inventoryitems/weapons/weapon_glock.txt", GetSlotItem( i ) ) )
 			{
 				strcpy( GetSlotItem( i ), "inventoryitems/weapons/weapon_glocktac.txt" );
-				gViewPort->m_pRECBInventory->m_pItemImages[i - 1]->setImage( vgui_LoadTGA( CheckItem( "inventory_picture", GetSlotItem( i ) ) ) );
+				gViewPort->m_pRECBInventory->RefreshInventorySlot( i );
 			}
 		}
 
@@ -1526,12 +1551,12 @@ int CHud :: MsgFunc_Inventory( const char *pszName, int iSize, void *pbuf )
 	}
 	else
 	{
-		for ( int i = 1; i <= 6; i++ )
+		for ( int i = 1; i <= tacticalSlots; i++ )
 		{
 			if ( !strcmp( "inventoryitems/weapons/weapon_glocktac.txt", GetSlotItem( i ) ) )
 			{
 				strcpy( GetSlotItem( i ), "inventoryitems/weapons/weapon_glock.txt" );
-				gViewPort->m_pRECBInventory->m_pItemImages[i - 1]->setImage( vgui_LoadTGA( CheckItem( "inventory_picture", GetSlotItem( i ) ) ) );
+				gViewPort->m_pRECBInventory->RefreshInventorySlot( i );
 			}
 		}
 
@@ -1554,6 +1579,7 @@ int CHud :: MsgFunc_Inventory( const char *pszName, int iSize, void *pbuf )
 		}
 	}
 
+	gViewPort->m_pRECBInventory->RefreshPage();
 	return 1;
 }
 

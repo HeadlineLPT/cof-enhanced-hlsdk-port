@@ -838,15 +838,20 @@ int CHudAmmo::MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf )
 	if ( !pWeapon )
 		return 0;
 
+	gEngfuncs.Con_Printf( "[rc7] CurWeapon recv state=%d id=%d clip=%d before=%d\n", iState, iId, iClip, pWeapon->iClip );
+
+	// Several weapons can share an id (duplicate weapon copies). The per-id
+	// HUD clip value must only follow the ACTIVE copy: a holstered copy's
+	// state-0 CurWeapon used to overwrite it with the other copy's clip.
+	if ( iState == 0 )	// we're not the current weapon, so update no more
+		return 1;
+
 	if ( iClip < -1 )
 		pWeapon->iClip = abs(iClip);
 	else
 		pWeapon->iClip = iClip;
 
-
-	if ( iState == 0 )	// we're not the current weapon, so update no more
-		return 1;
-
+	gEngfuncs.Con_Printf( "[rc7] CurWeapon applied id=%d iClip=%d m_pWeapon=%p\n", iId, pWeapon->iClip, m_pWeapon );
 	m_pWeapon = pWeapon;
 
 		//LRCT - probably not the right way to do this...
