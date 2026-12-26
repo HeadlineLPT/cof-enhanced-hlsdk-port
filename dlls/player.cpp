@@ -27,6 +27,7 @@
 
 #include "cbase.h"
 #include "player.h"
+#include "rc_inventory.h"
 #include "trains.h"
 #include "nodes.h"
 #include "weapons.h"
@@ -42,6 +43,28 @@
 #include "animation.h"
 #include <fstream>
 #include <vector>
+#include <cstdarg>
+
+// ReCoF round-7 diagnostics: server console output is not captured in qconsole.log
+// in this setup, so the trace goes to a file next to the mod layer.
+void RcDbgTrace( const char *pszFmt, ... )
+{
+	char szBuf[1024];
+	va_list ap;
+	va_start( ap, pszFmt );
+	_vsnprintf( szBuf, sizeof( szBuf ) - 1, pszFmt, ap );
+	va_end( ap );
+	szBuf[sizeof( szBuf ) - 1] = 0;
+
+	// Keep the ReCoF diagnostics local to the running Enhanced runtime rather
+	// than the original author's hard-coded ReCoF mod-layer path.
+	std::ofstream ofs( "rcenh_server_trace.log", std::ios::app );
+	if ( ofs )
+		ofs << szBuf <<
+			"\n";
+}
+
+static bool s_bRcCollapsePending = false;	// ReCoF Option A: collapse old Phase-5 duplicates on next PreThink
 
 // #define DUCKFIX
 
@@ -712,6 +735,11 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
 	DEFINE_ARRAY( CBasePlayer, inventorySlot, FIELD_STRING, 7 ),
 	DEFINE_ARRAY( CBasePlayer, inventorySlotModels, FIELD_STRING, 7 ),
 	DEFINE_ARRAY( CBasePlayer, inventorySlotClassname, FIELD_STRING, 7 ),
+	// ReCoF expanded inventory: new, separately named fields. Old saves have no
+	// such fields and are cleared to zero by CRestore::ReadFields.
+	DEFINE_ARRAY( CBasePlayer, inventorySlotExtra, FIELD_STRING, RC_INVENTORY_EXTRA_SLOTS ),
+	DEFINE_ARRAY( CBasePlayer, inventorySlotModelsExtra, FIELD_STRING, RC_INVENTORY_EXTRA_SLOTS ),
+	DEFINE_ARRAY( CBasePlayer, inventorySlotClassnameExtra, FIELD_STRING, RC_INVENTORY_EXTRA_SLOTS ),
 	DEFINE_FIELD( CBasePlayer, m_iFlashlight, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayer, m_DrawBars, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayer, m_iBlurActive, FIELD_INTEGER ),
@@ -802,6 +830,14 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
 	DEFINE_ARRAY( CBasePlayer, documentsstruct[14], FIELD_CHARACTER, sizeof( documents ) ),
 	DEFINE_ARRAY( CBasePlayer, documentsstruct[15], FIELD_CHARACTER, sizeof( documents ) ),
 	DEFINE_ARRAY( CBasePlayer, documentsstruct[16], FIELD_CHARACTER, sizeof( documents ) ),
+	// ReCoF (B103): the AddNote hidden flag, code and code source of each
+	// document, so the HUD-init resend restores code notes instead of
+	// clearing them. Old saves lack these fields (they load as zero).
+	DEFINE_ARRAY( CBasePlayer, rcDocHidden, FIELD_INTEGER, 17 ),
+	DEFINE_ARRAY( CBasePlayer, rcDocCode, FIELD_INTEGER, 17 ),
+	DEFINE_ARRAY( CBasePlayer, rcDocCodeSource, FIELD_INTEGER, 17 ),
+	// ReCoF Option A: hidden background magazines / extra consumables.
+	DEFINE_ARRAY( CBasePlayer, rcExtraAmmo, FIELD_INTEGER, MAX_AMMO_SLOTS ),
 	DEFINE_ARRAY( CBasePlayer, transferredentity_message, FIELD_STRING, 51 ),
 	DEFINE_ARRAY( CBasePlayer, transferredentity_origin, FIELD_VECTOR, 51 ),
 	DEFINE_ARRAY( CBasePlayer, transferredentity_classname, FIELD_STRING, 51 ),
@@ -3776,6 +3812,15 @@ void CBasePlayer::UpdateStatusBar()
 
 void CBasePlayer::PreThink(void)
 {
+	// CoF:Enhanced server port: an old save may still contain Phase-5 visible
+	// duplicate weapon slots. Collapse them into the hidden counters once,
+	// after the map restore has completed.
+	if ( s_bRcCollapsePending )
+	{
+		s_bRcCollapsePending = false;
+		RcCollapseLegacyDuplicates();
+	}
+
 	if ( m_bHoldingBreath )
 	{
 		if ( m_pActiveItem && FClassnameIs( m_pActiveItem->edict(), "weapon_rifle" ) )
@@ -5760,6 +5805,8 @@ void CBasePlayer::PostThink()
 		if ( ( !m_pActiveItem || ( m_pActiveItem && FClassnameIs( m_pActiveItem->edict(), "weapon_action" ) && pev->fuser3 <= 0 ) )
 			&& ( pev->button & IN_ATTACK2 ) && gpGlobals->time > m_flNextPunchTime )
 		{
+			RcDbgTrace( "[rc9] punch request: active=%p hasAction=%d fuser3=%d\n", m_pActiveItem, HasNamedPlayerItem( "weapon_action" ), pev->fuser3 );
+
 			if ( !HasNamedPlayerItem( "weapon_action" ) )
 				GiveNamedItem( "weapon_action", false, false );
 
@@ -6196,6 +6243,10 @@ void CBasePlayer::PostThink()
 		m_pLastItem = m_pActiveItem;
 		m_pActiveItem = m_pNextItem;
 
+		RcDbgTrace( "[rc7] deploy switch old=%p new=%p slot=%d clip=%d now=%.2f\n", m_pLastItem, m_pActiveItem,
+			m_pActiveItem ? m_pActiveItem->slotnumber : 0,
+			m_pActiveItem ? ((CBasePlayerWeapon *)m_pActiveItem)->m_iClip : -999, gpGlobals->time );
+
 		if ( m_pActiveItem && !FClassnameIs( m_pActiveItem->edict(), "weapon_action" ) )
 		{
 			m_pActiveItem->Deploy();
@@ -6288,9 +6339,14 @@ void CBasePlayer::PostThink()
 
 		if ( m_iFlashlightFlags & 4 )
 		{
-			if ( !HasTaclight() )
-				m_iFlashlightFlags &= ~4;
-			else if ( !FClassnameIs( m_pActiveItem->pev, "weapon_glock" ) )
+			// ReCoF Phase 5: with duplicate Glocks the tactical light belongs to
+			// one instance. Gate the light on the ACTIVE copy's own m_bTaclight
+			// instead of the player-wide HasTaclight().
+			CGlock *pActiveGlock = NULL;
+			if ( m_pActiveItem && FClassnameIs( m_pActiveItem->pev, "weapon_glock" ) )
+				pActiveGlock = (CGlock *)m_pActiveItem;
+
+			if ( !HasTaclight() || !pActiveGlock || !pActiveGlock->m_bTaclight )
 				m_iFlashlightFlags &= ~4;
 		}
 
@@ -7303,7 +7359,15 @@ int CBasePlayer::Restore( CRestore &restore )
 	if ( !CBaseMonster::Restore(restore) )
 		return 0;
 
+	// ReCoF Option A: old saves have no rcExtraAmmo field -> start from zero.
+	memset( rcExtraAmmo, 0, sizeof( rcExtraAmmo ) );
+
 	int status = restore.ReadFields( "PLAYER", this, m_playerSaveData, ARRAYSIZE(m_playerSaveData) );
+
+	// Old saves lack rcExtraAmmo (zeroed above) and may hold Phase-5 visible
+	// duplicate weapon slots. Schedule the one-time collapse for the next think.
+	s_bRcCollapsePending = true;
+	RcDbgTrace( "[rc10] restore hidden: glock=%d syringe=%d flare=%d\n", rcExtraAmmo[2], rcExtraAmmo[10], rcExtraAmmo[11] );
 
 	SAVERESTOREDATA *pSaveData = (SAVERESTOREDATA *)gpGlobals->pSaveData;
 	// landmark isn't present.
@@ -8512,6 +8576,7 @@ void CBasePlayer::CheatImpulseCommands( int iImpulse )
 //
 // Add a weapon to the player (Item == Weapon == Selectable Object)
 //
+
 int CBasePlayer::AddPlayerItem( CBasePlayerItem *pItem )
 {
 	CBasePlayerItem *pInsert;
@@ -8522,6 +8587,41 @@ int CBasePlayer::AddPlayerItem( CBasePlayerItem *pItem )
 	{
 		if (FClassnameIs( pInsert->pev, STRING( pItem->pev->classname) ))
 		{
+			// ReCoF Phase 5: an owned weapon whose reserve ammo is already at
+			// the maximum cannot absorb this pickup as ammo. In the expanded
+			// single-player inventory store it as a new instance of the same
+			// class in a free logical slot instead of rejecting it. AMMO
+			// pickups never call AddPlayerItem, so they cannot come here.
+			const bool bRcWantsExtra = RcInventoryWantsExtraWeaponCopy( pItem );
+
+			RcDbgTrace( "[rc6] AddPlayerItem duplicate %s wantsExtra=%d slotnumber=%d\n", STRING( pItem->pev->classname ), bRcWantsExtra, pItem->slotnumber );
+
+			if ( bRcWantsExtra )
+			{
+				// ReCoF Option A: no visible duplicate slots. A duplicate pickup
+				// whose reserve is at max is stored in the hidden background
+				// counter for its ammo type (a hidden extra magazine for clip
+				// weapons, an extra item for consumables). It can exceed the
+				// normal reserve cap. The pickup entity is consumed like a
+				// converted AddDuplicate (Kill) - it is never left in the world.
+				const char *pszRcAmmo = pItem->pszAmmo1();
+				const int iRcAmmo = pszRcAmmo ? GetAmmoIndex( pszRcAmmo ) : -1;
+
+				if ( iRcAmmo >= 0 && iRcAmmo < MAX_AMMO_SLOTS )
+					rcExtraAmmo[iRcAmmo]++;
+
+				RcDbgTrace( "[rc8] hidden extra %s ammoIdx=%d -> %d\n", STRING( pItem->pev->classname ), iRcAmmo, iRcAmmo >= 0 ? rcExtraAmmo[iRcAmmo] : -1 );
+
+				g_pGameRules->PlayerGotWeapon( this, pItem );
+				pItem->CheckRespawn();
+				pInsert->UpdateItemInfo();
+				if ( m_pActiveItem )
+					m_pActiveItem->UpdateItemInfo();
+
+				pItem->Kill();
+				return FALSE;
+			}
+
 			if (pItem->AddDuplicate( pInsert, this ))
 			{
 				g_pGameRules->PlayerGotWeapon ( this, pItem );
@@ -8545,7 +8645,11 @@ int CBasePlayer::AddPlayerItem( CBasePlayerItem *pItem )
 	}
 
 
-	if (pItem->AddToPlayer( this ))
+	const int bResult = pItem->AddToPlayer( this );
+
+	RcDbgTrace( "[rc6] AddToPlayer %s result=%d slotnumber=%d\n", STRING( pItem->pev->classname ), bResult, pItem->slotnumber );
+
+	if ( bResult )
 	{
 		g_pGameRules->PlayerGotWeapon ( this, pItem );
 		pItem->CheckRespawn();
@@ -8560,6 +8664,12 @@ int CBasePlayer::AddPlayerItem( CBasePlayerItem *pItem )
 		}
 
 		return TRUE;
+	}
+	else if ( pItem->slotnumber > 0 )
+	{
+		// ReCoF Phase 5: AddToPlayer refused the extra copy again; give the
+		// reserved inventory slot back.
+		RcInventoryRollbackWeaponCopySlot( pItem );
 	}
 	else if (gEvilImpulse101 || gSpecialItemGive)
 	{
@@ -8623,6 +8733,10 @@ int CBasePlayer :: GiveAmmo( int iCount, char *szName, int iMax, bool bNoMessage
 	if ( g_pGameRules && !g_pGameRules->CanHaveAmmo( this, szName, iMax ) )
 	{
 		// game rules say I can't have any more of this ammo type.
+		// ReCoF Phase 5: an accepted extra weapon copy fills its own clip from
+		// AddWeapon's ExtractAmmo while the shared reserve is already full;
+		// that internal zero-remainder GiveAmmo must not show the ammo-full
+		// message. Real ammo pickups are unaffected (the flag is not set).
 		if ( ( pev->button | m_afButtonPressed | m_afButtonReleased ) & IN_USE )
 		{
 			char szMessage[128];
@@ -9003,11 +9117,25 @@ void CBasePlayer :: UpdateClientData( void )
 
 		for ( int i = 1; i <= 16; i++ )
 		{
+			// ReCoF (B103): resend the per-document hidden flag, code and code
+			// source recorded when the note was added. Sending zeros here used
+			// to clear the client's code-note image/digits on every HUD init
+			// (load / level change) and turn "nerds" entries into blank rows.
+			int iHidden = rcDocHidden[i];
+			int iCode = rcDocCode[i];
+			int iCodeSource = rcDocCodeSource[i];
+
+			// Old saves never stored that state: a "nerds" placeholder is a code
+			// note whose code is lost. Keep it hidden instead of making a blank,
+			// clickable notebook row.
+			if ( iHidden == 0 && iCode == 0 && !strcmp( documentsstruct[i].note1, "nerds" ) )
+				iHidden = 1;
+
 			MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pev );
 				WRITE_BYTE( i );
-				WRITE_BYTE( 0 );
-				WRITE_SHORT( 0 );
-				WRITE_BYTE( 0 );
+				WRITE_BYTE( iHidden );
+				WRITE_SHORT( iCode );
+				WRITE_BYTE( iCodeSource );
 				WRITE_STRING( documentsstruct[i].note1 );
 				WRITE_STRING( documentsstruct[i].note2 );
 				WRITE_STRING( documentsstruct[i].note3 );
@@ -9097,20 +9225,9 @@ void CBasePlayer :: UpdateClientData( void )
 				SET_VIEW( edict(), edict() );
 		}
 
-		if ( m_bThreeSlots )
-		{
-			for ( int i = 1; i <= 3; i++ )
-			{
-				InventoryMessage( i, inventorySlot[i], 0 );
-			}
-		}
-		else
-		{
-			for ( int i = 1; i <= 6; i++ )
-			{
-				InventoryMessage( i, inventorySlot[i], 0 );
-			}
-		}
+		const int inventorySlots = RcInventoryActiveSlots();
+		for ( int i = 1; i <= inventorySlots; i++ )
+			InventoryMessage( i, RcInventorySlot( i ), 0 );
 
 		for ( int qslots = 1; qslots <= 3; qslots++ )
 		{
@@ -10055,6 +10172,13 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 	CBasePlayerItem *pWeapon;
 	int i;
 
+	// ReCoF Phase 5: when an inventory slot is dropping its weapon, find the
+	// concrete copy bound to that slot; classname matching would pick the
+	// first (head) copy of the class instead.
+	CBasePlayerItem *pBound = inventoryslot > 0 ? RcInventoryWeaponForSlot( inventoryslot ) : NULL;
+
+	RcDbgTrace( "[rc7] DropPlayerItem name='%s' invslot=%d active=%p pBound=%p\n", pszItemName ? pszItemName : "(active)", inventoryslot, m_pActiveItem, pBound );
+
 	for ( i = 0 ; i < MAX_ITEM_TYPES ; i++ )
 	{
 		pWeapon = m_rgpPlayerItems[ i ];
@@ -10063,8 +10187,8 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 		{
 			if ( pszItemName )
 			{
-				// try to match by name.
-				if ( !strcmp( pszItemName, STRING( pWeapon->pev->classname ) ) )
+				// try to match the bound inventory copy, otherwise by classname.
+				if ( pBound ? ( pWeapon == pBound ) : !strcmp( pszItemName, STRING( pWeapon->pev->classname ) ) )
 				{
 					// match!
 					if ( pWeapon == m_pActiveItem )
@@ -10108,10 +10232,11 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 					MESSAGE_END();
 				}
 
-				pev->weapons &= ~(1<<pWeapon->m_iId);// take item off hud
-				HasItemInSlot( (char *)STRING( pWeapon->script ), true );
-
+				const int iRemovedId = pWeapon->m_iId;
+				RcInventoryClearWeaponSlot( pWeapon );
 				RemovePlayerItem( pWeapon );
+				if ( !RcInventoryWeaponIdOwned( iRemovedId ) )
+					pev->weapons &= ~(1<<iRemovedId);// take item off hud
 				return;
 			}
 
@@ -10123,10 +10248,14 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 					{
 						UTIL_MakeVectors ( pev->v_angle );
 
-						pev->weapons &= ~(1<<pWeapon->m_iId);// take item off hud
-
 						if ( pWeapon->m_pPlayer->RemovePlayerItem( pWeapon ) )
 						{
+							// ReCoF Phase 5: another copy of the same weapon
+							// type may still be owned; only clear the HUD bit
+							// when the last one goes.
+							if ( !RcInventoryWeaponIdOwned( pWeapon->m_iId ) )
+								pev->weapons &= ~(1<<pWeapon->m_iId);// take item off hud
+
 							pWeapon->pev->spawnflags |= SF_NORESPAWN;
 							pWeapon->pev->movetype = MOVETYPE_NONE;
 							pWeapon->pev->solid = SOLID_NOT;
@@ -10198,6 +10327,7 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 						if ( m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] < 0 )
 							m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] = 0;
 
+						RcDbgTrace( "[rc7] drop syringe weapon=%p slot=%d ammo=%d classCount=%d activeitem=%d\n", pWeapon, pWeapon->slotnumber, m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ], RcInventoryClassCount( STRING( pWeapon->pev->classname ) ), activeitem );
 						if ( gmsgWpnInfo )
 						{
 							MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
@@ -10226,6 +10356,26 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 									WRITE_BYTE( 0 );
 								MESSAGE_END();
 							}
+						}
+						else if ( pWeapon->slotnumber > 0 &&
+							RcInventoryClassCount( STRING( pWeapon->pev->classname ) ) > 1 )
+						{
+							// ReCoF Phase 5: with several copies of a consumable the
+							// dropped copy leaves its logical slot even though the
+							// shared count is still above zero.
+							RcInventoryClearWeaponSlot( pWeapon );
+							RemovePlayerItem( pWeapon );
+
+							if ( activeitem )
+							{
+								MESSAGE_BEGIN( MSG_ONE, gmsgCurWeapon, NULL, pev );
+									WRITE_BYTE( 0 );
+									WRITE_BYTE( 0 );
+									WRITE_BYTE( 0 );
+								MESSAGE_END();
+							}
+
+							pWeapon->Kill( );
 						}
 
 						CBaseEntity *pEntity = CBaseEntity::Create( "weapon_syringe", pev->origin, pev->angles, edict() );
@@ -10256,6 +10406,7 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 							if ( m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ] < 0 )
 								m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ] = 0;
 
+							RcDbgTrace( "[rc7] drop flare weapon=%p slot=%d ammo=%d classCount=%d activeitem=%d\n", pWeapon, pWeapon->slotnumber, m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ], RcInventoryClassCount( STRING( pWeapon->pev->classname ) ), activeitem );
 							if ( gmsgWpnInfo )
 							{
 								MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
@@ -10269,10 +10420,11 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 
 							if ( m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ] <= 0 )
 							{
-								pev->weapons &= ~(1<<pWeapon->m_iId);// take item off hud
-								HasItemInSlot( (char *)STRING( pWeapon->script ), true );
-
+								const int iRemovedId = pWeapon->m_iId;
+								RcInventoryClearWeaponSlot( pWeapon );
 								RemovePlayerItem( pWeapon );
+								if ( !RcInventoryWeaponIdOwned( iRemovedId ) )
+									pev->weapons &= ~(1<<iRemovedId);// take item off hud
 
 								if ( activeitem )
 								{
@@ -10287,6 +10439,26 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 
 								if ( inventoryslot )
 									ClearOutSlot( inventoryslot, 0 );
+							}
+							else if ( pWeapon->slotnumber > 0 &&
+								RcInventoryClassCount( STRING( pWeapon->pev->classname ) ) > 1 )
+							{
+								// ReCoF Phase 5: with several copies of a consumable the
+								// dropped copy leaves its logical slot even though the
+								// shared count is still above zero.
+								RcInventoryClearWeaponSlot( pWeapon );
+								RemovePlayerItem( pWeapon );
+
+								if ( activeitem )
+								{
+									MESSAGE_BEGIN( MSG_ONE, gmsgCurWeapon, NULL, pev );
+										WRITE_BYTE( 0 );
+										WRITE_BYTE( 0 );
+										WRITE_BYTE( 0 );
+									MESSAGE_END();
+								}
+
+								pWeapon->Kill( );
 							}
 
 							CBaseEntity *pEntity = CBaseEntity::Create( "weapon_flare", pev->origin, pev->angles, edict() );
@@ -10946,27 +11118,14 @@ int CBasePlayer::AddItemToInventory( int name, int model, int classname )
 	}
 
 	int freeslot = 0;
+	const int maxSlots = RcInventoryActiveSlots();
 
-	if ( m_bThreeSlots )
+	for ( int i = 1; i <= maxSlots; i++ )
 	{
-		for ( int i = 1; i <= 3; i++ )
+		if ( IsSlotFree( RcInventorySlot( i ) ) )
 		{
-			if ( IsSlotFree( inventorySlot[i] ) )
-			{
-				freeslot = i;
-				break;
-			}
-		}
-	}
-	else
-	{
-		for ( int i = 1; i <= 6; i++ )
-		{
-			if ( IsSlotFree( inventorySlot[i] ) )
-			{
-				freeslot = i;
-				break;
-			}
+			freeslot = i;
+			break;
 		}
 	}
 
@@ -10977,14 +11136,14 @@ int CBasePlayer::AddItemToInventory( int name, int model, int classname )
 	{
 		if ( !HasItemInSlot( (char *)STRING( name ), false ) )
 		{
-			inventorySlot[freeslot] = name;
-			InventoryMessage( freeslot, inventorySlot[freeslot], 0 );
+			RcInventorySlot( freeslot ) = name;
+			InventoryMessage( freeslot, RcInventorySlot( freeslot ), 0 );
 		}
 	}
 	else
 	{
-		inventorySlot[freeslot] = name;
-		InventoryMessage( freeslot, inventorySlot[freeslot], 0 );
+		RcInventorySlot( freeslot ) = name;
+		InventoryMessage( freeslot, RcInventorySlot( freeslot ), 0 );
 	}
 
 	if ( !gSpecialItemGive )
@@ -11012,23 +11171,518 @@ int CBasePlayer::IsSlotFree( int slot )
 	return TRUE;
 }
 
-int CBasePlayer::InventoryIsFull( void )
+// ReCoF expanded inventory. Co-op retains the retail limits (six slots, or
+// three after its story bag loss). Single player keeps the full expanded
+// inventory for the whole campaign: the train-crash bag loss still fires and
+// clears the items, but m_bThreeSlots no longer collapses the player to three
+// slots there. This also covers saves made before the fix, which still carry
+// m_bThreeSlots == true.
+int CBasePlayer::RcInventoryActiveSlots( void ) const
 {
-	if ( m_bThreeSlots )
+	if ( gpGlobals && gpGlobals->maxClients > 1 )
+		return m_bThreeSlots ? RC_INVENTORY_BAG_SLOTS : RC_INVENTORY_LEGACY_SLOTS;
+
+	return RC_INVENTORY_ACTIVE_SLOTS;
+}
+
+bool CBasePlayer::RcInventorySlotValid( int slot ) const
+{
+	return slot >= 1 && slot <= RcInventoryActiveSlots();
+}
+
+int &CBasePlayer::RcInventorySlot( int slot )
+{
+	// Callers validate against RcInventoryActiveSlots(). Keep a bad external
+	// index inside the allocated storage as a final defensive boundary.
+	if ( slot < 1 )
+		slot = 1;
+	if ( slot > RC_INVENTORY_CAPACITY )
+		slot = RC_INVENTORY_CAPACITY;
+
+	if ( slot > RC_INVENTORY_LEGACY_SLOTS )
+		return inventorySlotExtra[slot - RC_INVENTORY_LEGACY_SLOTS - 1];
+
+	return inventorySlot[slot];
+}
+
+int &CBasePlayer::RcInventoryModel( int slot )
+{
+	// Callers validate against RcInventoryActiveSlots(). Keep a bad external
+	// index inside the allocated storage as a final defensive boundary.
+	if ( slot < 1 )
+		slot = 1;
+	if ( slot > RC_INVENTORY_CAPACITY )
+		slot = RC_INVENTORY_CAPACITY;
+
+	if ( slot > RC_INVENTORY_LEGACY_SLOTS )
+		return inventorySlotModelsExtra[slot - RC_INVENTORY_LEGACY_SLOTS - 1];
+
+	return inventorySlotModels[slot];
+}
+
+int &CBasePlayer::RcInventoryClassname( int slot )
+{
+	// Callers validate against RcInventoryActiveSlots(). Keep a bad external
+	// index inside the allocated storage as a final defensive boundary.
+	if ( slot < 1 )
+		slot = 1;
+	if ( slot > RC_INVENTORY_CAPACITY )
+		slot = RC_INVENTORY_CAPACITY;
+
+	if ( slot > RC_INVENTORY_LEGACY_SLOTS )
+		return inventorySlotClassnameExtra[slot - RC_INVENTORY_LEGACY_SLOTS - 1];
+
+	return inventorySlotClassname[slot];
+}
+
+// ---------------------------------------------------------------------------
+// ReCoF Phase 5: weapon variants.
+//
+// A weapon pickup that cannot add its ammo/carry count to an existing weapon
+// (single player, the player already owns the class and the pool for its ammo
+// type is at the retail maximum) becomes a new instance of the same
+// CBasePlayerWeapon class in a free logical inventory slot. Each weapon
+// remembers that slot in its saved slotnumber field so equip/drop act on the
+// right copy. Ammo-only pickups never come here: they call GiveAmmo and
+// nothing else.
+// ---------------------------------------------------------------------------
+
+static bool RcWeaponAllowsExtraCopy( CBasePlayerItem *pItem )
+{
+	if ( !pItem || FStringNull( pItem->script ) || FStringNull( pItem->pev->model ) )
+		return false;
+
+	const char *pszClass = STRING( pItem->pev->classname );
+	if ( strncmp( pszClass, "weapon_", 7 ) )
+		return false;
+
+	// Weapons with a limited carried count: clip firearms and the no-clip
+	// consumables (syringe, flare). Action/dual-wield internals, story/utility
+	// weapons and the flashlight battery keep the retail single-copy or
+	// ammo-conversion behaviour.
+	static const char *s_Excluded[] =
 	{
-		for ( int i = 1; i <= 3; i++ )
+		"weapon_action", "weapon_dualweapon", "weapon_mobile", "weapon_radio",
+		"weapon_lantern", "weapon_flashlight", "weapon_browning_wheelchair", NULL
+	};
+	for ( int i = 0; s_Excluded[i]; i++ )
+	{
+		if ( !strcmp( pszClass, s_Excluded[i] ) )
+			return false;
+	}
+
+	if ( !pItem->pszAmmo1() || pItem->iMaxAmmo1() <= 0 )
+		return false;
+
+	return true;
+}
+
+bool CBasePlayer::RcInventoryWantsExtraWeaponCopy( CBasePlayerItem *pItem )
+{
+	// ReCoF round-6 diagnostics: the values that decide the extra-copy rule.
+	if ( pItem )
+	{
+		const int iRcAmmo = pItem->pszAmmo1() ? GetAmmoIndex( pItem->pszAmmo1() ) : -1;
+		RcDbgTrace( "[rc6] wants %s: allows=%d activeSlots=%d has=%d ammoIdx=%d ammo=%d max=%d\n",
+			STRING( pItem->pev->classname ), RcWeaponAllowsExtraCopy( pItem ), RcInventoryActiveSlots(),
+			HasNamedPlayerItem( STRING( pItem->pev->classname ) ), iRcAmmo,
+			( iRcAmmo >= 0 ? m_rgAmmo[iRcAmmo] : -1 ), pItem->iMaxAmmo1() );
+	}
+
+	if ( !RcWeaponAllowsExtraCopy( pItem ) )
+		return false;
+
+	// Only the expanded single-player inventory (18 slots). Co-op keeps its
+	// retail six (or three) slots and never stores an extra weapon.
+	if ( RcInventoryActiveSlots() <= RC_INVENTORY_LEGACY_SLOTS )
+		return false;
+
+	if ( !HasNamedPlayerItem( STRING( pItem->pev->classname ) ) )
+		return false;
+
+	const int iAmmo = GetAmmoIndex( pItem->pszAmmo1() );
+	if ( iAmmo < 0 )
+		return false;
+
+	return m_rgAmmo[iAmmo] >= pItem->iMaxAmmo1();
+}
+
+int CBasePlayer::RcInventoryAddWeaponCopySlot( CBasePlayerItem *pItem )
+{
+	if ( !pItem || FStringNull( pItem->script ) )
+		return 0;
+
+	const int maxSlots = RcInventoryActiveSlots();
+	RcDbgTrace( "[rc6] alloc slot for %s: maxSlots=%d\n", STRING( pItem->pev->classname ), maxSlots );
+	for ( int i = 1; i <= maxSlots; i++ )
+	{
+		if ( !IsSlotFree( RcInventorySlot( i ) ) )
+			continue;
+
+		RcInventorySlot( i ) = pItem->script;
+		RcInventoryModel( i ) = pItem->pev->model;
+		RcInventoryClassname( i ) = pItem->pev->classname;
+		pItem->slotnumber = i;
+		InventoryMessage( i, RcInventorySlot( i ), 0 );
+		return i;
+	}
+
+	return 0;
+}
+
+void CBasePlayer::RcInventoryRollbackWeaponCopySlot( CBasePlayerItem *pItem )
+{
+	if ( !pItem )
+		return;
+
+	const int slot = pItem->slotnumber;
+	if ( slot > 0 && RcInventorySlotValid( slot ) &&
+		!FStringNull( RcInventorySlot( slot ) ) && FStrEq( STRING( RcInventorySlot( slot ) ), STRING( pItem->script ) ) )
+	{
+		ClearOutSlot( slot, 0 );
+	}
+	pItem->slotnumber = 0;
+}
+
+int CBasePlayer::RcInventoryBindWeaponSlot( CBasePlayerItem *pItem )
+{
+	if ( !pItem || FStringNull( pItem->script ) )
+		return 0;
+
+	// Already bound and the slot still holds this weapon's script.
+	if ( pItem->slotnumber > 0 && RcInventorySlotValid( pItem->slotnumber ) &&
+		!FStringNull( RcInventorySlot( pItem->slotnumber ) ) &&
+		FStrEq( STRING( RcInventorySlot( pItem->slotnumber ) ), STRING( pItem->script ) ) )
+	{
+		return pItem->slotnumber;
+	}
+
+	// Find an inventory slot with this script that no other weapon owns yet.
+	const int maxSlots = RcInventoryActiveSlots();
+	for ( int i = 1; i <= maxSlots; i++ )
+	{
+		if ( FStringNull( RcInventorySlot( i ) ) || !FStrEq( STRING( RcInventorySlot( i ) ), STRING( pItem->script ) ) )
+			continue;
+
+		bool bTaken = false;
+		for ( int t = 0; t < MAX_ITEM_TYPES && !bTaken; t++ )
 		{
-			if ( IsSlotFree( inventorySlot[i] ) )
-				return FALSE;
+			for ( CBasePlayerItem *pOther = m_rgpPlayerItems[t]; pOther; pOther = pOther->m_pNext )
+			{
+				if ( pOther != pItem && pOther->slotnumber == i )
+				{
+					bTaken = true;
+					break;
+				}
+			}
 		}
+		if ( bTaken )
+			continue;
+
+		pItem->slotnumber = i;
+		return i;
+	}
+
+	return 0;
+}
+
+CBasePlayerItem *CBasePlayer::RcInventoryWeaponForSlot( int slotnum )
+{
+	if ( !RcInventorySlotValid( slotnum ) || FStringNull( RcInventorySlot( slotnum ) ) )
+		return NULL;
+
+	const char *pszClass = GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) );
+	if ( !pszClass || strncmp( pszClass, "weapon_", 7 ) )
+		return NULL;
+
+	CBasePlayerItem *pUnbound = NULL;	// old save: no slotnumber was recorded
+	CBasePlayerItem *pFirst = NULL;
+
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			if ( !FClassnameIs( pItem->pev, pszClass ) )
+				continue;
+
+			if ( pItem->slotnumber == slotnum )
+				return pItem;
+
+			if ( !pFirst )
+				pFirst = pItem;
+
+			if ( pItem->slotnumber <= 0 && !pUnbound )
+				pUnbound = pItem;
+		}
+	}
+
+	if ( pUnbound )
+	{
+		pUnbound->slotnumber = slotnum;
+		return pUnbound;
+	}
+
+	// Last resort: behave like the pre-Phase-5 classname lookup, so a slot
+	// whose binding was lost can still equip an owned weapon of its class.
+	return pFirst;
+}
+
+void CBasePlayer::RcInventoryClearWeaponSlot( CBasePlayerItem *pItem )
+{
+	if ( !pItem )
+		return;
+
+	const int slot = RcInventoryBindWeaponSlot( pItem );
+	if ( slot <= 0 )
+	{
+		// No inventory slot carries this script; keep the retail cleanup.
+		ClearOutSlotNamed( pItem->script, 0 );
 	}
 	else
 	{
-		for ( int i = 1; i <= 6; i++ )
+		ClearOutSlot( slot, 0 );
+	}
+	pItem->slotnumber = 0;
+}
+
+bool CBasePlayer::RcInventoryWeaponIdOwned( int iId )
+{
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
 		{
-			if ( IsSlotFree( inventorySlot[i] ) )
-				return FALSE;
+			if ( pItem->m_iId == iId )
+				return true;
 		}
+	}
+	return false;
+}
+
+int CBasePlayer::RcInventoryClassCount( const char *pszClass )
+{
+	int iCount = 0;
+
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			if ( FClassnameIs( pItem->pev, pszClass ) )
+				iCount++;
+		}
+	}
+	return iCount;
+}
+
+// Same selection rules as SelectItem(classname), but for one concrete weapon
+// instance so two copies of the class can be deployed independently.
+// ReCoF Option A: hidden background magazines / extra consumables.
+// Move ONE hidden extra consumable item into the visible count when the
+// visible count has just been used up (syringe / flare use sites call this).
+// Clip weapons consume rcExtraAmmo in the generic reload completion instead.
+bool CBasePlayer::RcAmmoPullHidden( int iAmmo )
+{
+	if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS )
+		return false;
+
+	if ( rcExtraAmmo[iAmmo] <= 0 )
+		return false;
+
+	rcExtraAmmo[iAmmo]--;
+	m_rgAmmo[iAmmo] += 1;
+	RcDbgTrace( "[rc8] pull hidden consumable ammoIdx=%d visible=%d hiddenLeft=%d\n", iAmmo, m_rgAmmo[iAmmo], rcExtraAmmo[iAmmo] );
+	return true;
+}
+
+// ReCoF Option A migration: saves written by the Phase-5 builds can still
+// contain visible duplicate weapon instances in extra slots. Collapse those
+// duplicate slots into the hidden counter of their ammo type (one count per
+// removed instance), so an old save shows a single visible slot per type.
+void CBasePlayer::RcCollapseLegacyDuplicates( void )
+{
+	if ( gpGlobals && gpGlobals->maxClients > 1 )
+		return;	// the expanded slots only ever existed in single player
+
+	const int iSlots = RcInventoryActiveSlots();
+
+	// Snapshot the classname of every slot first. GetDescriptionFromItem returns
+	// the shared COM_Parse token buffer, so a pointer from one call is invalid
+	// as soon as the next call is made (comparing two such pointers compared the
+	// same buffer with itself and collapsed every weapon slot - fixed here).
+	char szClass[RC_INVENTORY_CAPACITY + 1][64];
+	memset( szClass, 0, sizeof( szClass ) );
+
+	for ( int slot = 1; slot <= iSlots && slot <= RC_INVENTORY_CAPACITY; slot++ )
+	{
+		if ( IsSlotFree( RcInventorySlot( slot ) ) )
+			continue;
+
+		const char *psz = GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slot ) ) );
+		if ( psz )
+			strncpy( szClass[slot], psz, sizeof( szClass[slot] ) - 1 );
+	}
+
+	for ( int slot = 1; slot <= iSlots && slot <= RC_INVENTORY_CAPACITY; slot++ )
+	{
+		if ( !szClass[slot][0] || strncmp( szClass[slot], "weapon_", 7 ) )
+			continue;
+
+		bool bEarlier = false;
+		for ( int j = 1; j < slot; j++ )
+		{
+			if ( szClass[j][0] && !strcmp( szClass[j], szClass[slot] ) )
+			{
+				bEarlier = true;
+				break;
+			}
+		}
+
+		if ( !bEarlier )
+			continue;
+
+		CBasePlayerItem *pItem = RcInventoryWeaponForSlot( slot );
+		if ( !pItem )
+			continue;	// nothing bound to that slot - leave it untouched
+
+		// Only the Phase-5 extra copies qualify: clip/ammo weapons only (never
+		// the ammo-less action/melee items and never key items).
+		const char *pszAmmo = pItem->pszAmmo1();
+		const int iAmmo = pszAmmo ? GetAmmoIndex( pszAmmo ) : -1;
+		if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS || pItem->iMaxAmmo1() <= 0 )
+			continue;
+
+		rcExtraAmmo[iAmmo]++;
+
+		RcDbgTrace( "[rc8] migration: collapse %s slot=%d -> hidden ammoIdx=%d count=%d\n", szClass[slot], slot, iAmmo, rcExtraAmmo[iAmmo] );
+
+		RcInventoryClearWeaponSlot( pItem );
+		RemovePlayerItem( pItem );
+		pItem->Kill();
+
+		for ( int q = 1; q <= 3; q++ )
+		{
+			if ( m_iQuickSlotSlot[q] == slot )
+				m_iQuickSlotSlot[q] = 0;
+		}
+
+		szClass[slot][0] = 0;	// a removed slot no longer counts as an earlier duplicate
+	}
+}
+
+
+bool CBasePlayer::RcSelectInventoryItem( CBasePlayerItem *pItem )
+{
+	RcDbgTrace( "[rc7] select item=%p slot=%d active=%p next=%p now=%.2f nextAttack=%.2f\n", pItem, pItem ? pItem->slotnumber : 0, m_pActiveItem, m_pNextItem, gpGlobals->time, m_flNextAttack );
+
+	if ( !pItem )
+		return false;
+
+	if ( m_bInPhoneCall )
+	{
+		RcDbgTrace( "[rc7] select FAIL phonecall\n" );
+		return false;
+	}
+
+	if ( IsOnLadder() )
+	{
+		RcDbgTrace( "[rc7] select FAIL ladder\n" );
+		return false;
+	}
+
+	if ( m_fPhoneCallTime > gpGlobals->time )
+	{
+		RcDbgTrace( "[rc7] select FAIL phonecalltime\n" );
+		return false;
+	}
+
+	if ( m_pActiveItem && ((CBasePlayerWeapon *)m_pActiveItem)->m_flNextPrimaryAttack > gpGlobals->time )
+	{
+		RcDbgTrace( "[rc7] select FAIL primary cooldown %.2f\n", ((CBasePlayerWeapon *)m_pActiveItem)->m_flNextPrimaryAttack );
+		return false;
+	}
+
+	if ( m_pActiveItem && ((CBasePlayerWeapon *)m_pActiveItem)->m_flNextSecondaryAttack > gpGlobals->time )
+	{
+		RcDbgTrace( "[rc7] select FAIL secondary cooldown\n" );
+		return false;
+	}
+
+	if ( m_pActiveItem && ((CBasePlayerWeapon *)m_pActiveItem)->m_flNextTertiaryAttack > gpGlobals->time )
+	{
+		RcDbgTrace( "[rc7] select FAIL tertiary cooldown\n" );
+		return false;
+	}
+
+	if ( m_flNextAttack > gpGlobals->time )
+	{
+		RcDbgTrace( "[rc7] select FAIL nextattack cooldown %.2f\n", m_flNextAttack );
+		return false;
+	}
+
+	if ( pev->waterlevel >= 3 && strcmp( STRING( pItem->pev->classname ), "weapon_action" ) )
+	{
+		RcDbgTrace( "[rc7] select FAIL water\n" );
+		return false;
+	}
+
+	if ( pev->fuser3 == 10 )
+	{
+		RcDbgTrace( "[rc7] select FAIL fuser3\n" );
+		return false;
+	}
+
+	if ( pItem == m_pActiveItem )
+	{
+		RcDbgTrace( "[rc7] select FAIL already active\n" );
+		return false;
+	}
+
+	ResetAutoaim( );
+
+	if ( m_pActiveItem )
+	{
+		if ( ((CBasePlayerWeapon *)m_pActiveItem)->m_bIronSights )
+			m_pActiveItem->IronsightsFrom( );
+
+		m_pActiveItem->Holster( );
+	}
+
+	m_bWeaponWaitingToDeploy = true;
+	m_pNextItem = pItem;
+
+	RcDbgTrace( "[rc7] select OK next=%p slot=%d\n", pItem, pItem->slotnumber );
+
+	return true;
+}
+
+CBasePlayerItem *CBasePlayer::RcQuickSelectWeaponItem( int number )
+{
+	if ( number < 1 || number > 3 )
+		return NULL;
+
+	const char *pszSel = number == 1 ? m_sQuickSel1 : ( number == 2 ? m_sQuickSel2 : m_sQuickSel3 );
+	const int slot = m_iQuickSlotSlot[number];
+
+	if ( strncmp( pszSel, "weapon_", 7 ) || slot <= 0 || !RcInventorySlotValid( slot ) )
+		return NULL;
+
+	if ( FStringNull( RcInventorySlot( slot ) ) )
+		return NULL;
+
+	const char *pszClass = GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slot ) ) );
+	if ( !pszClass || strcmp( pszClass, pszSel ) )
+		return NULL;	// the quick slot now holds another item/class
+
+	return RcInventoryWeaponForSlot( slot );
+}
+
+int CBasePlayer::InventoryIsFull( void )
+{
+	const int maxSlots = RcInventoryActiveSlots();
+
+	for ( int i = 1; i <= maxSlots; i++ )
+	{
+		if ( IsSlotFree( RcInventorySlot( i ) ) )
+			return FALSE;
 	}
 
 	return TRUE;
@@ -11036,65 +11690,37 @@ int CBasePlayer::InventoryIsFull( void )
 
 void CBasePlayer::PrintInventoryInfoDebug( void )
 {
-	if ( m_bThreeSlots )
-	{
-		for ( int i = 1; i <= 3; i++ )
-		{
-			ALERT( at_console, "Slot %i contains: %s\n", i, STRING( inventorySlot[i] ) );
-		}
+	const int maxSlots = RcInventoryActiveSlots();
+	const int clientSlots = maxSlots < RC_INVENTORY_LEGACY_SLOTS ? maxSlots : RC_INVENTORY_LEGACY_SLOTS;
 
-		for ( int i = 1; i <= 3; i++ )
-		{
-			ALERT( at_console, "Client Slot %i contains: %s\n", i, STRING( ClientinventorySlot[i] ) );
-		}
+	for ( int i = 1; i <= maxSlots; i++ )
+	{
+		ALERT( at_console, "Slot %i contains: %s\n", i, STRING( RcInventorySlot( i ) ) );
 	}
-	else
-	{
-		for ( int i = 1; i <= 6; i++ )
-		{
-			ALERT( at_console, "Slot %i contains: %s\n", i, STRING( inventorySlot[i] ) );
-		}
 
-		for ( int i = 1; i <= 6; i++ )
-		{
-			ALERT( at_console, "Client Slot %i contains: %s\n", i, STRING( ClientinventorySlot[i] ) );
-		}
+	for ( int i = 1; i <= clientSlots; i++ )
+	{
+		ALERT( at_console, "Client Slot %i contains: %s\n", i, STRING( ClientinventorySlot[i] ) );
 	}
 }
 
 void CBasePlayer::PrintInventoryModelInfoDebug( void )
 {
-	if ( m_bThreeSlots )
+	const int maxSlots = RcInventoryActiveSlots();
+
+	for ( int i = 1; i <= maxSlots; i++ )
 	{
-		for ( int i = 1; i <= 3; i++ )
-		{
-			ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( inventorySlotModels[i] ) );
-		}
-	}
-	else
-	{
-		for ( int i = 1; i <= 6; i++ )
-		{
-			ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( inventorySlotModels[i] ) );
-		}
+		ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( RcInventoryModel( i ) ) );
 	}
 }
 
 void CBasePlayer::PrintInventoryClassnameInfoDebug( void )
 {
-	if ( m_bThreeSlots )
+	const int maxSlots = RcInventoryActiveSlots();
+
+	for ( int i = 1; i <= maxSlots; i++ )
 	{
-		for ( int i = 1; i <= 3; i++ )
-		{
-			ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( inventorySlotClassname[i] ) );
-		}
-	}
-	else
-	{
-		for ( int i = 1; i <= 6; i++ )
-		{
-			ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( inventorySlotClassname[i] ) );
-		}
+		ALERT( at_console, "Slot %i contains model: %s\n", i, STRING( RcInventoryClassname( i ) ) );
 	}
 }
 
@@ -11102,42 +11728,33 @@ void CBasePlayer::ClearOutSlot( int slotnum, int all )
 {
 	if ( all )
 	{
-		if ( m_bThreeSlots )
+		const int maxSlots = RcInventoryActiveSlots();
+
+		for ( int i = 1; i <= maxSlots; i++ )
 		{
-			for ( int i = 1; i <= 3; i++ )
-			{
-				inventorySlot[i] = 0;
-				inventorySlotModels[i] = 0;
-				inventorySlotClassname[i] = 0;
+			RcInventorySlot( i ) = 0;
+			RcInventoryModel( i ) = 0;
+			RcInventoryClassname( i ) = 0;
 
-				ClientinventorySlot[i] = inventorySlot[i];
+			if ( i <= RC_INVENTORY_LEGACY_SLOTS )
+				ClientinventorySlot[i] = 0;
 
-				InventoryMessage( i, inventorySlot[i], 0 );
-			}
-		}
-		else
-		{
-			for ( int i = 1; i <= 6; i++ )
-			{
-				inventorySlot[i] = 0;
-				inventorySlotModels[i] = 0;
-				inventorySlotClassname[i] = 0;
-
-				ClientinventorySlot[i] = inventorySlot[i];
-
-				InventoryMessage( i, inventorySlot[i], 0 );
-			}
+			InventoryMessage( i, RcInventorySlot( i ), 0 );
 		}
 	}
 	else
 	{
-		inventorySlot[slotnum] = 0;
-		inventorySlotModels[slotnum] = 0;
-		inventorySlotClassname[slotnum] = 0;
+		if ( !RcInventorySlotValid( slotnum ) )
+			return;
 
-		ClientinventorySlot[slotnum] = inventorySlot[slotnum];
+		RcInventorySlot( slotnum ) = 0;
+		RcInventoryModel( slotnum ) = 0;
+		RcInventoryClassname( slotnum ) = 0;
 
-		InventoryMessage( slotnum, inventorySlot[slotnum], 0 );
+		if ( slotnum <= RC_INVENTORY_LEGACY_SLOTS )
+			ClientinventorySlot[slotnum] = 0;
+
+		InventoryMessage( slotnum, RcInventorySlot( slotnum ), 0 );
 	}
 }
 
@@ -11147,71 +11764,37 @@ void CBasePlayer::ClearOutSlotNamed( int slot, int all )
 
 	if ( all )
 	{
-		if ( m_bThreeSlots )
+		const int maxSlots = RcInventoryActiveSlots();
+
+		for ( int i = 1; i <= maxSlots; i++ )
 		{
-			for ( int i = 1; i <= 3; i++ )
-			{
-				inventorySlot[i] = 0;
-				inventorySlotModels[i] = 0;
-				inventorySlotClassname[i] = 0;
+			RcInventorySlot( i ) = 0;
+			RcInventoryModel( i ) = 0;
+			RcInventoryClassname( i ) = 0;
 
-				ClientinventorySlot[i] = inventorySlot[i];
+			if ( i <= RC_INVENTORY_LEGACY_SLOTS )
+				ClientinventorySlot[i] = 0;
 
-				InventoryMessage( i, inventorySlot[i], 1 );
-			}
-		}
-		else
-		{
-			for ( int i = 1; i <= 6; i++ )
-			{
-				inventorySlot[i] = 0;
-				inventorySlotModels[i] = 0;
-				inventorySlotClassname[i] = 0;
-
-				ClientinventorySlot[i] = inventorySlot[i];
-
-				InventoryMessage( i, inventorySlot[i], 1 );
-			}
+			InventoryMessage( i, RcInventorySlot( i ), 1 );
 		}
 	}
 	else
 	{
-		if ( m_bThreeSlots )
+		const int maxSlots = RcInventoryActiveSlots();
+
+		for ( int i = 1; i <= maxSlots; i++ )
 		{
-			for ( int i = 1; i <= 3; i++ )
+			if ( FStrEq( STRING( RcInventorySlot( i ) ), STRING( slot ) ) )
 			{
-				if ( FStrEq( STRING( inventorySlot[i] ), STRING( slot ) ) )
-				{
-					inventorySlot[i] = 0;
-					inventorySlotModels[i] = 0;
-					inventorySlotClassname[i] = 0;
+				RcInventorySlot( i ) = 0;
+				RcInventoryModel( i ) = 0;
+				RcInventoryClassname( i ) = 0;
 
-					ClientinventorySlot[i] = inventorySlot[i];
+				if ( i <= RC_INVENTORY_LEGACY_SLOTS )
+					ClientinventorySlot[i] = 0;
 
-					InventoryMessage( i, inventorySlot[i], 0 );
-
-					if ( !all )
-						return;
-				}
-			}
-		}
-		else
-		{
-			for ( int i = 1; i <= 6; i++ )
-			{
-				if ( FStrEq( STRING( inventorySlot[i] ), STRING( slot ) ) )
-				{
-					inventorySlot[i] = 0;
-					inventorySlotModels[i] = 0;
-					inventorySlotClassname[i] = 0;
-
-					ClientinventorySlot[i] = inventorySlot[i];
-
-					InventoryMessage( i, inventorySlot[i], 0 );
-
-					if ( !all )
-						return;
-				}
+				InventoryMessage( i, RcInventorySlot( i ), 0 );
+				return;
 			}
 		}
 	}
@@ -11219,30 +11802,16 @@ void CBasePlayer::ClearOutSlotNamed( int slot, int all )
 
 int CBasePlayer::HasItemInSlot( char *script, bool remove )
 {
-	if ( m_bThreeSlots )
-	{
-		for ( int i = 1; i <= 3; i++ )
-		{
-			if ( FStrEq( STRING( inventorySlot[i] ), script ) )
-			{
-				if ( remove )
-					ClearOutSlot( i, 0 );
+	const int maxSlots = RcInventoryActiveSlots();
 
-				return TRUE;
-			}
-		}
-	}
-	else
+	for ( int i = 1; i <= maxSlots; i++ )
 	{
-		for ( int i = 1; i <= 6; i++ )
+		if ( FStrEq( STRING( RcInventorySlot( i ) ), script ) )
 		{
-			if ( FStrEq( STRING( inventorySlot[i] ), script ) )
-			{
-				if ( remove )
-					ClearOutSlot( i, 0 );
+			if ( remove )
+				ClearOutSlot( i, 0 );
 
-				return TRUE;
-			}
+			return TRUE;
 		}
 	}
 
@@ -11251,7 +11820,10 @@ int CBasePlayer::HasItemInSlot( char *script, bool remove )
 
 int CBasePlayer::HasItemInSlotNumber( int slotnum, char *script )
 {
-	if ( FStrEq( STRING( inventorySlot[slotnum] ), script ) )
+	if ( !RcInventorySlotValid( slotnum ) )
+		return FALSE;
+
+	if ( FStrEq( STRING( RcInventorySlot( slotnum ) ), script ) )
 	{
 		return TRUE;
 	}
@@ -11261,72 +11833,66 @@ int CBasePlayer::HasItemInSlotNumber( int slotnum, char *script )
 
 char *CBasePlayer::GetItemFromSlot( int slotnumber )
 {
-	if ( m_bThreeSlots )
-	{
-		if ( slotnumber > 3 )
-			slotnumber = 3;
-	}
-	else
-	{
-		if ( slotnumber > 6 )
-			slotnumber = 6;
-	}
+	const int maxSlots = RcInventoryActiveSlots();
+
+	if ( slotnumber > maxSlots )
+		slotnumber = maxSlots;
 
 	if ( slotnumber <= 0 )
 		slotnumber = 1;
 
-	ALERT( at_console, "GetItemFromSlot: %s\n", STRING( inventorySlot[slotnumber] ) );
+	ALERT( at_console, "GetItemFromSlot: %s\n", STRING( RcInventorySlot( slotnumber ) ) );
 
-	return (char *)STRING( inventorySlot[slotnumber] );
+	return (char *)STRING( RcInventorySlot( slotnumber ) );
 }
 
 char *CBasePlayer::GetModelFromSlot( int slotnumber )
 {
-	if ( m_bThreeSlots )
-	{
-		if ( slotnumber > 3 )
-			slotnumber = 3;
-	}
-	else
-	{
-		if ( slotnumber > 6 )
-			slotnumber = 6;
-	}
+	const int maxSlots = RcInventoryActiveSlots();
+
+	if ( slotnumber > maxSlots )
+		slotnumber = maxSlots;
 
 	if ( slotnumber <= 0 )
 		slotnumber = 1;
 
-	ALERT( at_console, "GetModelFromSlot: %s\n", STRING( inventorySlotModels[slotnumber] ) );
+	ALERT( at_console, "GetModelFromSlot: %s\n", STRING( RcInventoryModel( slotnumber ) ) );
 
-	return (char *)STRING( inventorySlotModels[slotnumber] );
+	return (char *)STRING( RcInventoryModel( slotnumber ) );
 }
 
 char *CBasePlayer::GetClassnameFromSlot( int slotnumber )
 {
-	if ( m_bThreeSlots )
-	{
-		if ( slotnumber > 3 )
-			slotnumber = 3;
-	}
-	else
-	{
-		if ( slotnumber > 6 )
-			slotnumber = 6;
-	}
+	const int maxSlots = RcInventoryActiveSlots();
+
+	if ( slotnumber > maxSlots )
+		slotnumber = maxSlots;
 
 	if ( slotnumber <= 0 )
 		slotnumber = 1;
 
-	ALERT( at_console, "GetClassnameFromSlot: %s\n", STRING( inventorySlotClassname[slotnumber] ) );
+	ALERT( at_console, "GetClassnameFromSlot: %s\n", STRING( RcInventoryClassname( slotnumber ) ) );
 
-	return (char *)STRING( inventorySlotClassname[slotnumber] );
+	return (char *)STRING( RcInventoryClassname( slotnumber ) );
 }
 
 void CBasePlayer::InventoryMessage( int slotnum, int slot, int clearslots )
 {
+#if defined(RCNH_RETAIL_CLIENT_COMPAT) && RCNH_RETAIL_CLIENT_COMPAT
+	// Server-only stage: the unmodified retail client has six inventory item
+	// buffers and writes GetSlotItem(slotnum) unconditionally. Suppress the
+	// wire update for server-side slots 7..18 until the matching client port
+	// removes this build guard.
+	if ( slotnum > RC_INVENTORY_LEGACY_SLOTS )
+		return;
+#endif
+
 	int threeslots = 0;
 
-	if ( m_bThreeSlots )
+	// Tell the client to switch to the retail three-slot background only in
+	// story co-op. The expanded single-player panel keeps BAG + POCKETS and
+	// its pager after the bag loss, so it must never receive the flag.
+	if ( m_bThreeSlots && gpGlobals && gpGlobals->maxClients > 1 )
 		threeslots = 1;
 	if ( clearslots )
 	{
@@ -11374,6 +11940,9 @@ void CBasePlayer::CloseInventory( void )
 
 void CBasePlayer::InventoryEquip( int slotnum )
 {
+	if ( !RcInventorySlotValid( slotnum ) )
+		return;
+
 	if ( m_bInPhoneCall )
 		return;
 
@@ -11383,7 +11952,7 @@ void CBasePlayer::InventoryEquip( int slotnum )
 	if ( pev->fuser3 == 10 )
 		return;
 
-	if ( strlen( STRING( inventorySlot[slotnum] ) ) <= 1 )
+	if ( strlen( STRING( RcInventorySlot( slotnum ) ) ) <= 1 )
 	{
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		return;
@@ -11391,18 +11960,24 @@ void CBasePlayer::InventoryEquip( int slotnum )
 
 	char szClassname[128];
 
-	if ( strlen( GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) > 1 )
-		sprintf( szClassname, "%s", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) );
+	if ( strlen( GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) > 1 )
+		sprintf( szClassname, "%s", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) );
 
-	if ( !strcmp( "item_key", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "item_key", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		InventoryUse( slotnum );
 		return;
 	}
 
-	if ( !strncmp( GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ), "weapon_", 7 ) )
+	if ( !strncmp( GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ), "weapon_", 7 ) )
 	{
-		SelectItem( GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) );
+		// ReCoF Phase 5: equip the weapon instance bound to this slot, not the
+		// first owned weapon of its class (which may be a different copy).
+		CBasePlayerItem *pItem = RcInventoryWeaponForSlot( slotnum );
+		if ( pItem )
+			RcSelectInventoryItem( pItem );
+		else
+			SelectItem( GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) );
 		CloseInventory();
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 	}
@@ -11410,6 +11985,13 @@ void CBasePlayer::InventoryEquip( int slotnum )
 
 void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 {
+	if ( !RcInventorySlotValid( slot1 ) || !RcInventorySlotValid( slot2 ) || slot1 == slot2 )
+	{
+		ALERT( at_console, "COMBINE ERROR: Wrong slots: %i %i\n", slot1, slot2 );
+		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
+		return;
+	}
+
 	if ( m_bInPhoneCall )
 		return;
 
@@ -11423,62 +12005,58 @@ void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 		return;
 	}
 
-	if ( IsSlotFree( inventorySlot[slot1] ) || IsSlotFree( inventorySlot[slot2] ) )
+	if ( IsSlotFree( RcInventorySlot( slot1 ) ) || IsSlotFree( RcInventorySlot( slot2 ) ) )
 	{
 		ALERT( at_console, "COMBINE ERROR: There's nothing in one or both slots: %i %i\n", slot1, slot2 );
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		return;
 	}
 
-	if ( slot1 <= 0 || slot1 > 6 || slot2 <= 0 || slot2 > 6 || slot1 == slot2 )
-	{
-		ALERT( at_console, "COMBINE ERROR: Wrong slots: %i %i\n", slot1, slot2 );
-		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
-		return;
-	}
-
 	char szCompare1[128];
-	sprintf( szCompare1, "%s", GetDescriptionFromItem( "combined_result", (char *)STRING( inventorySlot[slot1] ) ) );
+	sprintf( szCompare1, "%s", GetDescriptionFromItem( "combined_result", (char *)STRING( RcInventorySlot( slot1 ) ) ) );
 
 	char szCompare2[128];
-	sprintf( szCompare2, "%s", GetDescriptionFromItem( "combined_result", (char *)STRING( inventorySlot[slot2] ) ) );
+	sprintf( szCompare2, "%s", GetDescriptionFromItem( "combined_result", (char *)STRING( RcInventorySlot( slot2 ) ) ) );
 
 	if ( !strcmp( szCompare1, szCompare2 ) )
 	{
 		if ( !strcmp( result, "glockwithtaclight" ) )
 		{
-			if ( !strcmp( STRING( inventorySlot[slot1] ), "inventoryitems/taclight.txt" ) )
+			// ReCoF Phase 5: the light must attach to the Glock in the OTHER
+			// combined slot, not to whichever Glock happens to be first in the
+			// player's class list (GetPlayerWeapon returns the head instance).
+			int iTacSlot = 0;
+			int iGlockSlot = 0;
+
+			if ( !strcmp( STRING( RcInventorySlot( slot1 ) ), "inventoryitems/taclight.txt" ) )
 			{
-				CloseInventory();
-				ClearOutSlot( slot1, 0 );
-
-				CBasePlayerWeapon *pGlock = GetPlayerWeapon( WEAPON_GLOCK );
-
-				if ( pGlock )
-					((CGlock *)pGlock)->m_bWaitingToFix = true;
-
-				InventoryMessage( slot1, inventorySlot[slot1], 0 );
-				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
-				return;
+				iTacSlot = slot1;
+				iGlockSlot = slot2;
 			}
-			else if ( !strcmp( STRING( inventorySlot[slot2] ), "inventoryitems/taclight.txt" ) )
+			else if ( !strcmp( STRING( RcInventorySlot( slot2 ) ), "inventoryitems/taclight.txt" ) )
+			{
+				iTacSlot = slot2;
+				iGlockSlot = slot1;
+			}
+
+			if ( iTacSlot )
 			{
 				CloseInventory();
-				ClearOutSlot( slot2, 0 );
+				ClearOutSlot( iTacSlot, 0 );
 
-				CBasePlayerWeapon *pGlock = GetPlayerWeapon( WEAPON_GLOCK );
+				CBasePlayerItem *pItem = RcInventoryWeaponForSlot( iGlockSlot );
 
-				if ( pGlock )
-					((CGlock *)pGlock)->m_bWaitingToFix = true;
+				if ( pItem && FClassnameIs( pItem->pev, "weapon_glock" ) )
+					((CGlock *)pItem)->m_bWaitingToFix = true;
 
-				InventoryMessage( slot2, inventorySlot[slot2], 0 );
+				InventoryMessage( iTacSlot, RcInventorySlot( iTacSlot ), 0 );
 				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
 				return;
 			}
 		}
 		else if ( !strcmp( result, "phonewithbattery" ) )
 		{
-			if ( !strcmp( STRING( inventorySlot[slot1] ), "inventoryitems/mobile_battery.txt" ) )
+			if ( !strcmp( STRING( RcInventorySlot( slot1 ) ), "inventoryitems/mobile_battery.txt" ) )
 			{
 				CloseInventory();
 				ClearOutSlot( slot1, 0 );
@@ -11488,11 +12066,11 @@ void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 				if ( pMobile )
 					((CMobile *)pMobile)->m_bWaitingToFix = true;
 
-				InventoryMessage( slot1, inventorySlot[slot1], 0 );
+				InventoryMessage( slot1, RcInventorySlot( slot1 ), 0 );
 				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
 				return;
 			}
-			else if ( !strcmp( STRING( inventorySlot[slot2] ), "inventoryitems/mobile_battery.txt" ) )
+			else if ( !strcmp( STRING( RcInventorySlot( slot2 ) ), "inventoryitems/mobile_battery.txt" ) )
 			{
 				CloseInventory();
 				ClearOutSlot( slot2, 0 );
@@ -11502,7 +12080,7 @@ void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 				if ( pMobile )
 					((CMobile *)pMobile)->m_bWaitingToFix = true;
 
-				InventoryMessage( slot2, inventorySlot[slot2], 0 );
+				InventoryMessage( slot2, RcInventorySlot( slot2 ), 0 );
 				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
 				return;
 			}
@@ -11512,8 +12090,8 @@ void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 			ClearOutSlot( slot1, 0 );
 			ClearOutSlot( slot2, 0 );
 
-			inventorySlot[slot1] = ALLOC_STRING( result );
-			InventoryMessage( slot1, inventorySlot[slot1], 0 );
+			RcInventorySlot( slot1 ) = ALLOC_STRING( result );
+			InventoryMessage( slot1, RcInventorySlot( slot1 ), 0 );
 
 			EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
 			return;
@@ -11526,14 +12104,17 @@ void CBasePlayer::InventoryCombine( int slot1, int slot2, char *result )
 
 void CBasePlayer::InventoryUse( int slotnum )
 {
-	if ( strlen( GetDescriptionFromItem( "map_name", (char *)STRING( inventorySlot[slotnum] ) ) ) <= 1 )
+	if ( !RcInventorySlotValid( slotnum ) )
+		return;
+
+	if ( strlen( GetDescriptionFromItem( "map_name", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) <= 1 )
 	{
 		UTIL_ProMessage( this, "Error! Item script seems to have no nice name!", 2, false );
 		return;
 	}
 
 	char szCompare[128];
-	strncpy( szCompare, GetDescriptionFromItem( "map_name", (char *)STRING( inventorySlot[slotnum] ) ), 128 );
+	strncpy( szCompare, GetDescriptionFromItem( "map_name", (char *)STRING( RcInventorySlot( slotnum ) ) ), 128 );
 
 	CBaseEntity *pObject = NULL;
 	TraceResult tr;
@@ -11560,7 +12141,10 @@ void CBasePlayer::InventoryUse( int slotnum )
 				if ( !strcmp( szCompare, STRING( pDoor->m_sLockedBy ) ) )
 				{
 					if ( !( pDoor->pev->spawnflags & 1 ) )
+					{
+						string_t iszUsed = RcInventorySlot( slotnum );
 						ClearOutSlot( slotnum, 0 );
+					}
 
 					pDoor->UnlockDoor( this );
 					EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11602,7 +12186,10 @@ void CBasePlayer::InventoryUse( int slotnum )
 				if ( !strcmp( szCompare, STRING( pButton->m_iszLockedBy ) ) )
 				{
 					if ( !( pButton->pev->spawnflags & 1024 ) )
+					{
+						string_t iszUsed = RcInventorySlot( slotnum );
 						ClearOutSlot( slotnum, 0 );
+					}
 
 					pButton->UnlockDoor();
 					EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11633,7 +12220,10 @@ void CBasePlayer::InventoryUse( int slotnum )
 				if ( !strcmp( szCompare, STRING( pDoor->m_sLockedBy ) ) )
 				{
 					if ( !( pDoor->pev->spawnflags & 1 ) )
+					{
+						string_t iszUsed = RcInventorySlot( slotnum );
 						ClearOutSlot( slotnum, 0 );
+					}
 
 					pDoor->UnlockDoor( this );
 					EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11675,7 +12265,10 @@ void CBasePlayer::InventoryUse( int slotnum )
 				if ( !strcmp( szCompare, STRING( pButton->m_iszLockedBy ) ) )
 				{
 					if ( !( pButton->pev->spawnflags & 1024 ) )
+					{
+						string_t iszUsed = RcInventorySlot( slotnum );
 						ClearOutSlot( slotnum, 0 );
+					}
 
 					pButton->UnlockDoor();
 					EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11694,6 +12287,9 @@ void CBasePlayer::InventoryUse( int slotnum )
 
 void CBasePlayer::InventoryDrop( int slotnum )
 {
+	if ( !RcInventorySlotValid( slotnum ) )
+		return;
+
 	if ( m_bInPhoneCall )
 		return;
 
@@ -11703,13 +12299,13 @@ void CBasePlayer::InventoryDrop( int slotnum )
 	if ( !IsAlive() )
 		return;
 
-	if ( strlen( STRING( inventorySlot[slotnum] ) ) <= 1 )
+	if ( strlen( STRING( RcInventorySlot( slotnum ) ) ) <= 1 )
 	{
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		return;
 	}
 
-	if ( !strcmp( "weapon_mobile", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "weapon_mobile", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		if ( g_pWorld && g_pWorld->pev->iuser2 != 1 )
 		{
@@ -11719,7 +12315,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		}
 	}
 
-	if ( !strcmp( "weapon_syringe", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "weapon_syringe", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		if ( m_pActiveItem && FClassnameIs( m_pActiveItem->edict(), "weapon_syringe" ) && ((CBasePlayerWeapon *)m_pActiveItem)->m_flNextPrimaryAttack > gpGlobals->time )
 		{
@@ -11728,7 +12324,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		}
 	}
 
-	if ( !strcmp( "weapon_radio", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "weapon_radio", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		UTIL_ProMessage( this, "You can't drop your radio", 5, false );
@@ -11748,14 +12344,14 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		return;
 	}
 
-	if ( !strcmp( "item_key", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "item_key", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		DropKeyItem( slotnum );
 		return;
 	}
 
-	if ( !strcmp( "item_glocktaclight", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "item_glocktaclight", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		ClearOutSlot( slotnum, 0 );
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11763,7 +12359,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		return;
 	}
 
-	if ( !strcmp( "item_phonebattery", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+	if ( !strcmp( "item_phonebattery", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 	{
 		ClearOutSlot( slotnum, 0 );
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
@@ -11771,9 +12367,9 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		return;
 	}
 
-	if ( !strncmp( GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ), "weapon_", 7 ) )
+	if ( !strncmp( GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ), "weapon_", 7 ) )
 	{
-		if ( strstr( STRING( inventorySlot[slotnum] ), "weapon_syringe" ) || strstr( STRING( inventorySlot[slotnum] ), "weapon_flare" ) )
+		if ( strstr( STRING( RcInventorySlot( slotnum ) ), "weapon_syringe" ) || strstr( STRING( RcInventorySlot( slotnum ) ), "weapon_flare" ) )
 		{
 			for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
 			{
@@ -11783,7 +12379,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 
 					while ( pPlayerItem )
 					{
-						if ( strstr( STRING( inventorySlot[slotnum] ), "weapon_syringe" ) && FClassnameIs( pPlayerItem->edict(), "weapon_syringe" ) )
+						if ( strstr( STRING( RcInventorySlot( slotnum ) ), "weapon_syringe" ) && FClassnameIs( pPlayerItem->edict(), "weapon_syringe" ) )
 						{
 							if ( m_rgAmmo[ GetAmmoIndex( "syringe" ) ] <= 1 )
 							{
@@ -11795,7 +12391,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 									MESSAGE_END();
 								}
 
-								if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel1, "" );
 
@@ -11807,7 +12403,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 									m_iQuickSlotSlot[1] = 0;
 								}
 
-								if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel2, "" );
 
@@ -11819,7 +12415,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 									m_iQuickSlotSlot[2] = 0;
 								}
 
-								if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel3, "" );
 
@@ -11833,11 +12429,11 @@ void CBasePlayer::InventoryDrop( int slotnum )
 							}
 						}
 
-						if ( strstr( STRING( inventorySlot[slotnum] ), "weapon_flare" ) && FClassnameIs( pPlayerItem->edict(), "weapon_flare" ) )
+						if ( strstr( STRING( RcInventorySlot( slotnum ) ), "weapon_flare" ) && FClassnameIs( pPlayerItem->edict(), "weapon_flare" ) )
 						{
 							if ( m_rgAmmo[ GetAmmoIndex( "flares" ) ] <= 1 )
 							{
-								if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel1, "" );
 
@@ -11849,7 +12445,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 									m_iQuickSlotSlot[1] = 0;
 								}
 
-								if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel2, "" );
 
@@ -11861,7 +12457,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 									m_iQuickSlotSlot[2] = 0;
 								}
 
-								if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+								if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 								{
 									strcpy( m_sQuickSel3, "" );
 
@@ -11882,7 +12478,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 		}
 		else
 		{
-			if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+			if ( !strcmp( m_sQuickSel1, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 			{
 				strcpy( m_sQuickSel1, "" );
 
@@ -11894,7 +12490,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 				m_iQuickSlotSlot[1] = 0;
 			}
 
-			if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+			if ( !strcmp( m_sQuickSel2, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 			{
 				strcpy( m_sQuickSel2, "" );
 
@@ -11906,7 +12502,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 				m_iQuickSlotSlot[2] = 0;
 			}
 
-			if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ) ) )
+			if ( !strcmp( m_sQuickSel3, GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ) ) )
 			{
 				strcpy( m_sQuickSel3, "" );
 
@@ -11919,7 +12515,7 @@ void CBasePlayer::InventoryDrop( int slotnum )
 			}
 		}
 
-		DropPlayerItem( GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slotnum] ) ), slotnum );
+		DropPlayerItem( GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slotnum ) ) ), slotnum );
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_click.wav", 1, ATTN_NORM, 0, PITCH_NORM );
 		return;
 	}
@@ -11933,17 +12529,20 @@ void CBasePlayer::InventoryCheck( int slotnum )
 
 void CBasePlayer::DropKeyItem( int slotnum )
 {
+	if ( !RcInventorySlotValid( slotnum ) )
+		return;
+
 	if ( m_bInPhoneCall )
 		return;
 
 	if ( IsOnLadder() )
 		return;
 
-	CBaseEntity *pKey = CBaseEntity::CreateWithScript( "item_key", inventorySlot[slotnum], pev->origin + pev->view_ofs, pev->v_angle, edict(), 0 );
+	CBaseEntity *pKey = CBaseEntity::CreateWithScript( "item_key", RcInventorySlot( slotnum ), pev->origin + pev->view_ofs, pev->v_angle, edict(), 0 );
 
 	if ( pKey )
 	{
-		pKey->pev->message = inventorySlot[slotnum];
+		pKey->pev->message = RcInventorySlot( slotnum );
 		pKey->pev->angles.x = 0;
 		pKey->pev->angles.z = 0;
 
@@ -13482,6 +14081,14 @@ void CBasePlayer::QuickSelectItem( int number )
 	{
 		if ( !strncmp( m_sQuickSel1, "weapon_", 7 ) )
 		{
+			// ReCoF Phase 5: the quick slot remembers a logical slot; prefer the
+			// weapon instance bound to it over the first weapon of the class.
+			CBasePlayerItem *pItem = RcQuickSelectWeaponItem( 1 );
+			if ( pItem )
+			{
+				RcSelectInventoryItem( pItem );
+				return;
+			}
 			if ( HasNamedPlayerItem( m_sQuickSel1 ) )
 			{
 				SelectItem( m_sQuickSel1 );
@@ -13494,6 +14101,12 @@ void CBasePlayer::QuickSelectItem( int number )
 	{
 		if ( !strncmp( m_sQuickSel2, "weapon_", 7 ) )
 		{
+			CBasePlayerItem *pItem = RcQuickSelectWeaponItem( 2 );
+			if ( pItem )
+			{
+				RcSelectInventoryItem( pItem );
+				return;
+			}
 			if ( HasNamedPlayerItem( m_sQuickSel2 ) )
 			{
 				SelectItem( m_sQuickSel2 );
@@ -13506,6 +14119,12 @@ void CBasePlayer::QuickSelectItem( int number )
 	{
 		if ( !strncmp( m_sQuickSel3, "weapon_", 7 ) )
 		{
+			CBasePlayerItem *pItem = RcQuickSelectWeaponItem( 3 );
+			if ( pItem )
+			{
+				RcSelectInventoryItem( pItem );
+				return;
+			}
 			if ( HasNamedPlayerItem( m_sQuickSel3 ) )
 			{
 				SelectItem( m_sQuickSel3 );
@@ -14207,6 +14826,13 @@ void CBasePlayer::AddGoodPoint( int amount, bool subtract )
 
 void CBasePlayer::DualWield( int slot1, int slot2 )
 {
+	if ( !RcInventorySlotValid( slot1 ) || !RcInventorySlotValid( slot2 ) || slot1 == slot2 )
+	{
+		ALERT( at_console, "DUAL WIELD ERROR: Wrong slots: %i %i\n", slot1, slot2 );
+		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, 0.8, 0, PITCH_NORM );
+		return;
+	}
+
 	bool found1 = false;
 	bool found2 = false;
 	int weaponid1 = 0;
@@ -14218,25 +14844,18 @@ void CBasePlayer::DualWield( int slot1, int slot2 )
 		return;
 	}
 
-	if ( IsSlotFree( inventorySlot[slot1] ) || IsSlotFree( inventorySlot[slot2] ) )
+	if ( IsSlotFree( RcInventorySlot( slot1 ) ) || IsSlotFree( RcInventorySlot( slot2 ) ) )
 	{
 		ALERT( at_console, "DUAL WIELD ERROR: There's nothing in one or both slots: %i %i\n", slot1, slot2 );
 		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, 0.8, 0, PITCH_NORM );
 		return;
 	}
 
-	if ( slot1 <= 0 || slot1 > 6 || slot2 <= 0 || slot2 > 6 || slot1 == slot2 )
-	{
-		ALERT( at_console, "DUAL WIELD ERROR: Wrong slots: %i %i\n", slot1, slot2 );
-		EMIT_SOUND_DYN( ENT( pev ), CHAN_ITEM, "inventory/inventory_no.wav", 1, 0.8, 0, PITCH_NORM );
-		return;
-	}
-
 	char szWeapon1[128];
-	sprintf( szWeapon1, "%s", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slot1] ) ) );
+	sprintf( szWeapon1, "%s", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slot1 ) ) ) );
 
 	char szWeapon2[128];
-	sprintf( szWeapon2, "%s", GetDescriptionFromItem( "classname", (char *)STRING( inventorySlot[slot2] ) ) );
+	sprintf( szWeapon2, "%s", GetDescriptionFromItem( "classname", (char *)STRING( RcInventorySlot( slot2 ) ) ) );
 
 	if ( m_pActiveItem )
 	{
@@ -14356,18 +14975,75 @@ void CBasePlayer::DebugDocuments( void )
 	}
 }
 
-// the original msvc build let these strcpy calls run into the next field,
-// copy at most the field size so android's fortify check does not abort
+// Copy at most the destination field size. The decompiled 2012-era build let
+// some strcpy calls run into adjacent fields; the portable SDK hardened this.
 static void FieldCopy( char *dst, size_t size, const char *src )
 {
 	size_t len = strlen( src ) + 1;
 	memcpy( dst, src, len < size ? len : size );
 }
 
+// Read the first line of a note text file. CoF:Enhanced installs the game in
+// cryoffear/ with notes/<name> resolved through the engine search path. Try the
+// physical game-directory path first, then the engine file API.
+static bool RcReadNoteFirstLine( const char *pszNoteFile, char *pszLine, int iLineSize )
+{
+	if ( !pszNoteFile || !*pszNoteFile || !pszLine || iLineSize < 1 )
+		return false;
+
+	pszLine[0] = 0;
+
+	char szPath[256];
+	GET_GAME_DIR( szPath );
+	strncat( szPath, "/notes/", sizeof( szPath ) - strlen( szPath ) - 1 );
+	strncat( szPath, pszNoteFile, sizeof( szPath ) - strlen( szPath ) - 1 );
+
+	{
+		std::ifstream ifs( szPath );
+		if ( !ifs.fail() )
+		{
+			std::string strLine;
+			if ( !std::getline( ifs, strLine ) )
+				return false;
+
+			strncpy( pszLine, strLine.c_str(), iLineSize - 1 );
+			pszLine[iLineSize - 1] = 0;
+			return true;
+		}
+	}
+
+	char szName[256];
+	strcpy( szName, "notes/" );
+	strncat( szName, pszNoteFile, sizeof( szName ) - strlen( szName ) - 1 );
+
+	int iLength = 0;
+	char *pData = (char *)LOAD_FILE_FOR_ME( szName, &iLength );
+	if ( !pData )
+		return false;
+
+	int iOut = 0;
+	bool bGot = false;
+	for ( int i = 0; i < iLength && iOut < iLineSize - 1; i++ )
+	{
+		const char ch = pData[i];
+		if ( ch == '\0' || ch == '\n' )
+			break;
+		if ( ch == '\r' )
+			continue;
+		pszLine[iOut++] = ch;
+		bGot = true;
+	}
+	pszLine[iOut] = 0;
+	FREE_FILE( pData );
+	return bGot;
+}
+
 void CBasePlayer::AddDocument( CCoFDocument *pDocument )
 {
 	if ( !pDocument )
 		return;
+
+	RcDbgTrace( "[rc6] AddDocument(in) note1='%s' note2='%s' page1='%s' label='%s'\n", pDocument->note1, pDocument->note2, pDocument->page1, pDocument->label );
 
 	int i;
 
@@ -14377,78 +15053,74 @@ void CBasePlayer::AddDocument( CCoFDocument *pDocument )
 		{
 			if ( !strcmp( documentsstruct[i].note1, pDocument->note1 ) )
 			{
+				RcDbgTrace( "[rc6] AddDocument duplicate note1='%s' in slot %d\n", pDocument->note1, i );
 				return;
 			}
 		}
 	}
 
+	// A document without note1 cannot be reopened; do not consume a row.
+	if ( strlen( pDocument->note1 ) < 1 )
+	{
+		RcDbgTrace( "[rc6] AddDocument: empty note1, ignored\n" );
+		return;
+	}
+
 	for ( i = 1; i <= 16; i++ )
 	{
-		if ( strlen( documentsstruct[i].note1 ) < 1 )
+		if ( strlen( documentsstruct[i].note1 ) >= 1 )
+			continue;
+
+		char DestinationText[256];
+		const bool bRcRead = RcReadNoteFirstLine( pDocument->note1, DestinationText, sizeof( DestinationText ) );
+		RcDbgTrace( "[rc6] AddDocument slot %d: read=%d title='%s'\n", i, bRcRead, DestinationText );
+		if ( !bRcRead )
 		{
-			char sFileName[256];
-			GET_GAME_DIR( sFileName );
-			strcat( sFileName, "/notes/" );
-			strcat( sFileName, pDocument->note1 );
-
-			std::vector<std::string> text_file;
-
-			std::ifstream ifs( sFileName );
-			std::string temp;
-			char DestinationText[256];
-
-			if ( !ifs.fail() )
-			{
-				std::string line;
-				int number = 1;
-				int linecount = 1;
-
-				while ( std::getline( ifs, line ) )
-				{
-					if ( linecount == number )
-					{
-						text_file.push_back( temp );
-						strncpy( DestinationText, line.c_str(), sizeof( DestinationText ) - 1 );
-						DestinationText[sizeof( DestinationText ) - 1] = 0;
-						UTIL_ProMessage( this, UTIL_VarArgs( "Archived \"%s\"", DestinationText ), 2, false );
-
-						FieldCopy( documentsstruct[i].note1, sizeof( documentsstruct[i].note1 ), pDocument->note1 );
-						FieldCopy( documentsstruct[i].note2, sizeof( documentsstruct[i].note2 ), pDocument->note2 );
-						FieldCopy( documentsstruct[i].note3, sizeof( documentsstruct[i].note3 ), pDocument->note3 );
-						FieldCopy( documentsstruct[i].note4, sizeof( documentsstruct[i].note4 ), pDocument->note4 );
-						FieldCopy( documentsstruct[i].page1, sizeof( documentsstruct[i].page1 ), pDocument->page1 );
-						FieldCopy( documentsstruct[i].page2, sizeof( documentsstruct[i].page2 ), pDocument->page2 );
-						FieldCopy( documentsstruct[i].page3, sizeof( documentsstruct[i].page3 ), pDocument->page3 );
-						FieldCopy( documentsstruct[i].page4, sizeof( documentsstruct[i].page4 ), pDocument->page4 );
-						FieldCopy( documentsstruct[i].turnsound, sizeof( documentsstruct[i].turnsound ), STRING( pDocument->turnsound ) );
-						FieldCopy( documentsstruct[i].title, sizeof( documentsstruct[i].title ), DestinationText );
-						FieldCopy( documentsstruct[i].label, sizeof( documentsstruct[i].label ), pDocument->label );
-
-						MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pev );
-							WRITE_BYTE( i );
-							WRITE_BYTE( 0 );
-							WRITE_SHORT( 0 );
-							WRITE_BYTE( 0 );
-							WRITE_STRING( documentsstruct[i].note1 );
-							WRITE_STRING( documentsstruct[i].note2 );
-							WRITE_STRING( documentsstruct[i].note3 );
-							WRITE_STRING( documentsstruct[i].note4 );
-							WRITE_STRING( documentsstruct[i].page1 );
-							WRITE_STRING( documentsstruct[i].page2 );
-							WRITE_STRING( documentsstruct[i].page3 );
-							WRITE_STRING( documentsstruct[i].page4 );
-							WRITE_STRING( documentsstruct[i].turnsound );
-							WRITE_STRING( documentsstruct[i].title );
-							WRITE_STRING( documentsstruct[i].label );
-						MESSAGE_END();
-					}
-
-					linecount++;
-				}
-			}
-
-			return;
+			// The note may lack its text file (old save or mod-layer layout).
+			// Still archive it; the filename is the fallback title.
+			strncpy( DestinationText, pDocument->note1, sizeof( DestinationText ) - 1 );
+			DestinationText[sizeof( DestinationText ) - 1] = 0;
 		}
+
+		UTIL_ProMessage( this, UTIL_VarArgs( "Archived \"%s\"", DestinationText ), 2, false );
+		RcDbgTrace( "[rc6] AddDocument archived note1='%s' into slot %d\n", pDocument->note1, i );
+
+		FieldCopy( documentsstruct[i].note1, sizeof( documentsstruct[i].note1 ), pDocument->note1 );
+		FieldCopy( documentsstruct[i].note2, sizeof( documentsstruct[i].note2 ), pDocument->note2 );
+		FieldCopy( documentsstruct[i].note3, sizeof( documentsstruct[i].note3 ), pDocument->note3 );
+		FieldCopy( documentsstruct[i].note4, sizeof( documentsstruct[i].note4 ), pDocument->note4 );
+		FieldCopy( documentsstruct[i].page1, sizeof( documentsstruct[i].page1 ), pDocument->page1 );
+		FieldCopy( documentsstruct[i].page2, sizeof( documentsstruct[i].page2 ), pDocument->page2 );
+		FieldCopy( documentsstruct[i].page3, sizeof( documentsstruct[i].page3 ), pDocument->page3 );
+		FieldCopy( documentsstruct[i].page4, sizeof( documentsstruct[i].page4 ), pDocument->page4 );
+		FieldCopy( documentsstruct[i].turnsound, sizeof( documentsstruct[i].turnsound ), STRING( pDocument->turnsound ) );
+		FieldCopy( documentsstruct[i].title, sizeof( documentsstruct[i].title ), DestinationText );
+		FieldCopy( documentsstruct[i].label, sizeof( documentsstruct[i].label ), pDocument->label );
+
+		// An archived ordinary note has no code and is openable. A slot may
+		// previously have held a code note in a legacy save.
+		rcDocHidden[i] = 0;
+		rcDocCode[i] = 0;
+		rcDocCodeSource[i] = 0;
+
+		MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pev );
+			WRITE_BYTE( i );
+			WRITE_BYTE( 0 );
+			WRITE_SHORT( 0 );
+			WRITE_BYTE( 0 );
+			WRITE_STRING( documentsstruct[i].note1 );
+			WRITE_STRING( documentsstruct[i].note2 );
+			WRITE_STRING( documentsstruct[i].note3 );
+			WRITE_STRING( documentsstruct[i].note4 );
+			WRITE_STRING( documentsstruct[i].page1 );
+			WRITE_STRING( documentsstruct[i].page2 );
+			WRITE_STRING( documentsstruct[i].page3 );
+			WRITE_STRING( documentsstruct[i].page4 );
+			WRITE_STRING( documentsstruct[i].turnsound );
+			WRITE_STRING( documentsstruct[i].title );
+			WRITE_STRING( documentsstruct[i].label );
+		MESSAGE_END();
+		return;
 	}
 }
 

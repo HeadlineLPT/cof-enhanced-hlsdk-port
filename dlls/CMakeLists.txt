@@ -204,10 +204,14 @@ set (SVDLL_SOURCES
 	../pm_shared/pm_math.c
 	../pm_shared/pm_shared.c
 	../public/safe_snprintf.c
+	rcnh_server_test.cpp
 )
 
 if(COF_ENHANCED_ABI)
 	list(APPEND SVDLL_SOURCES cof_enhanced_abi_fixture.cpp)
+endif()
+if(RCNH_SERVER_TEST_HOOKS)
+	set_source_files_properties(rcnh_server_test.cpp game.cpp PROPERTIES COMPILE_DEFINITIONS "RCNH_SERVER_TEST_HOOKS=1")
 endif()
 
 if (HAVE_STRLCPY)

@@ -6036,11 +6036,16 @@ void CCofClearItems::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 									}
 								}
 
-								pPlayer->ClearOutSlotNamed( pItem->script, 0 );
+								// ReCoF Phase 5: clear the slot this weapon copy is
+								// bound to, not the first slot with the same script.
+								pPlayer->RcInventoryClearWeaponSlot( pItem );
 
-								pPlayer->pev->weapons &= ~(1 << pItem->m_iId);
+								const int iRemovedId = pItem->m_iId;
 								pPlayer->ClearOutSlotNamed( pItem->pev->message, 0 );
 								pItem->DestroyItem();
+								// Another copy of the same weapon type may remain.
+								if ( !pPlayer->RcInventoryWeaponIdOwned( iRemovedId ) )
+									pPlayer->pev->weapons &= ~(1 << iRemovedId);
 								break;
 							}
 
@@ -6134,7 +6139,7 @@ void CCofClearItems::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 					plr->m_bThreeSlots = true;
 
 					for ( int j = 1; j <= 3; j++ )
-						plr->InventoryMessage( j, plr->inventorySlot[j], 0 );
+						plr->InventoryMessage( j, plr->RcInventorySlot( j ), 0 );
 				}
 			}
 		}
@@ -6143,7 +6148,7 @@ void CCofClearItems::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 			pPlayer->m_bThreeSlots = true;
 
 			for ( int k = 1; k <= 3; k++ )
-				pPlayer->InventoryMessage( k, pPlayer->inventorySlot[k], 0 );
+				pPlayer->InventoryMessage( k, pPlayer->RcInventorySlot( k ), 0 );
 		}
 	}
 
@@ -6385,9 +6390,18 @@ void CCoFDocument::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 
 	CBasePlayer *pPlayer = GetClassPtr( (CBasePlayer *)pActivator->pev );
 
+	RcDbgTrace( "[rc6] CCoFDocument::Use class=%s note1='%s' page1='%s' label='%s'\n", STRING( pev->classname ), note1, page1, label );
+
 	if ( pPlayer )
 	{
 		pPlayer->m_pCurrentDocument = this;
+
+		// ReCoF: archive the note as soon as it is read, not only when the
+		// client's closedocument command reaches the server. Depending on how
+		// the note viewer is closed (or whether the computer/phone command
+		// gate swallows the command) that close could never archive it.
+		// AddDocument de-duplicates by note1, so the close-time call is a no-op.
+		pPlayer->AddDocument( this );
 
 		MESSAGE_BEGIN( MSG_ONE, gmsgNoteDoc, NULL, pPlayer->pev );
 			WRITE_STRING( page1 );
@@ -7940,6 +7954,12 @@ void CCofComputer::ComputerCheck( CBaseEntity *pUser, char *username, char *pass
 							strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
 							strcpy( pPlayer->documentsstruct[i].title, "nerds" );
 							strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+
+							// ReCoF (B103): remember the code-note state for the
+							// HUD-init resend (hidden, code, source 1 = PC).
+							pPlayer->rcDocHidden[i] = 1;
+							pPlayer->rcDocCode[i] = atoi( szNumber );
+							pPlayer->rcDocCodeSource[i] = 1;
 
 							MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 								WRITE_BYTE( i );
@@ -10248,6 +10268,12 @@ void CCofCodeNote::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE 
 					strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
 					strcpy( pPlayer->documentsstruct[i].title, "nerds" );
 					strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+
+					// ReCoF (B103): remember the code-note state for the
+					// HUD-init resend (hidden, code, its pev->iuser1 source).
+					pPlayer->rcDocHidden[i] = 1;
+					pPlayer->rcDocCode[i] = pPlayer->m_iKeypadNumber;
+					pPlayer->rcDocCodeSource[i] = pev->iuser1;
 
 					MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 						WRITE_BYTE( i );

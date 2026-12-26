@@ -407,6 +407,15 @@ void CShotgun::TertiaryAttack( void )
 
 void CShotgun::ShellInsert( void )
 {
+	// ReCoF Option A: a hidden extra magazine is consumed first. The shotgun
+	// reloads shell by shell, so move one hidden magazine's rounds into the
+	// reserve once and then take this shell from the reserve as usual.
+	if ( m_iPrimaryAmmoType >= 0 && m_iPrimaryAmmoType < MAX_AMMO_SLOTS && m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] > 0 )
+	{
+		m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType]--;
+		m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] += iMaxClip();
+	}
+
 	// Add them to the clip
 	m_iClip += 1;
 	m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= 1;

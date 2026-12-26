@@ -105,6 +105,14 @@ BOOL CGameRules::CanHavePlayerItem( CBasePlayer *pPlayer, CBasePlayerItem *pWeap
 			// have the gun if we aren't already carrying one of this type
 			if ( pPlayer->HasPlayerItem( pWeapon ) )
 			{
+				// ReCoF Phase 5: at max ammo the expanded single-player
+				// inventory stores the weapon pickup as a new weapon instance
+				// in a free slot instead of rejecting it here. Without a free
+				// slot AddPlayerItem reports "Inventory full" and the pickup
+				// stays in the world.
+				if ( pPlayer->RcInventoryWantsExtraWeaponCopy( pWeapon ) )
+					return TRUE;
+
 				return FALSE;
 			}
 		}

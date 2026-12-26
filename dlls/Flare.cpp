@@ -550,6 +550,12 @@ void CFlare::ItemPostFrame( void )
 		if ( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 0 )
 			m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] = 0;
 
+		// ReCoF Option A: visible count exhausted -> one hidden extra flare takes over
+		if ( !m_pPlayer->m_bInfiniteAmmo && m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 1 )
+			m_pPlayer->RcAmmoPullHidden( m_iPrimaryAmmoType );
+
+		RcDbgTrace( "[rc10] flare burn-out: visible=%d hidden=%d\n", m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType], m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] );
+
 		MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, m_pPlayer->pev );
 			WRITE_BYTE( m_iId );
 			WRITE_BYTE( iMaxClip() );
@@ -616,7 +622,10 @@ void CFlare::ThrowRemove( void )
 
 	if ( m_pPlayer )
 	{
-		if ( !strcmp( m_pPlayer->m_sQuickSel1, STRING( pev->classname ) ) )
+		// clear the quick slots that hold this instance (a duplicate copy in
+		// another logical slot keeps its own quick slot)
+		if ( !strcmp( m_pPlayer->m_sQuickSel1, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[1] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel1, "" );
 
@@ -628,7 +637,8 @@ void CFlare::ThrowRemove( void )
 			m_pPlayer->m_iQuickSlotSlot[1] = 0;
 		}
 
-		if ( !strcmp( m_pPlayer->m_sQuickSel2, STRING( pev->classname ) ) )
+		if ( !strcmp( m_pPlayer->m_sQuickSel2, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[2] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel2, "" );
 
@@ -640,7 +650,8 @@ void CFlare::ThrowRemove( void )
 			m_pPlayer->m_iQuickSlotSlot[2] = 0;
 		}
 
-		if ( !strcmp( m_pPlayer->m_sQuickSel3, STRING( pev->classname ) ) )
+		if ( !strcmp( m_pPlayer->m_sQuickSel3, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[3] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel3, "" );
 
@@ -652,10 +663,13 @@ void CFlare::ThrowRemove( void )
 			m_pPlayer->m_iQuickSlotSlot[3] = 0;
 		}
 
-		m_pPlayer->pev->weapons &= ~( 1 << m_iId );
-		m_pPlayer->HasItemInSlot( (char *)STRING( script ), true );
-
+		// ReCoF Phase 5: several flares can be owned; clear the slot bound to
+		// this copy, and the HUD bit only when no other flare remains.
+		const int iRemovedId = m_iId;
+		m_pPlayer->RcInventoryClearWeaponSlot( this );
 		m_pPlayer->RemovePlayerItem( this );
+		if ( !m_pPlayer->RcInventoryWeaponIdOwned( iRemovedId ) )
+			m_pPlayer->pev->weapons &= ~( 1 << iRemovedId );
 	}
 
 	Kill();

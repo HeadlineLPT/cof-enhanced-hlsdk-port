@@ -166,7 +166,10 @@ void CSyringe::DestroyItem( void )
 
 	if ( m_pPlayer )
 	{
-		if ( !strcmp( m_pPlayer->m_sQuickSel1, STRING( pev->classname ) ) )
+		// clear the quick slots that hold this instance (a duplicate copy in
+		// another logical slot keeps its own quick slot)
+		if ( !strcmp( m_pPlayer->m_sQuickSel1, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[1] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel1, "" );
 
@@ -178,7 +181,8 @@ void CSyringe::DestroyItem( void )
 			m_pPlayer->m_iQuickSlotSlot[1] = 0;
 		}
 
-		if ( !strcmp( m_pPlayer->m_sQuickSel2, STRING( pev->classname ) ) )
+		if ( !strcmp( m_pPlayer->m_sQuickSel2, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[2] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel2, "" );
 
@@ -190,7 +194,8 @@ void CSyringe::DestroyItem( void )
 			m_pPlayer->m_iQuickSlotSlot[2] = 0;
 		}
 
-		if ( !strcmp( m_pPlayer->m_sQuickSel3, STRING( pev->classname ) ) )
+		if ( !strcmp( m_pPlayer->m_sQuickSel3, STRING( pev->classname ) ) &&
+			( slotnumber <= 0 || m_pPlayer->m_iQuickSlotSlot[3] == slotnumber ) )
 		{
 			strcpy( m_pPlayer->m_sQuickSel3, "" );
 			MESSAGE_BEGIN( MSG_ONE, gmsgQSlotClear, NULL, m_pPlayer->pev );
@@ -201,10 +206,13 @@ void CSyringe::DestroyItem( void )
 			m_pPlayer->m_iQuickSlotSlot[3] = 0;
 		}
 
-		m_pPlayer->pev->weapons &= ~( 1 << m_iId );
-		m_pPlayer->HasItemInSlot( (char *)STRING( script ), true );
-
+		// ReCoF Phase 5: several syringes can be owned; clear the slot bound to
+		// this copy, and the HUD bit only when no other syringe remains.
+		const int iRemovedId = m_iId;
+		m_pPlayer->RcInventoryClearWeaponSlot( this );
 		m_pPlayer->RemovePlayerItem( this );
+		if ( !m_pPlayer->RcInventoryWeaponIdOwned( iRemovedId ) )
+			m_pPlayer->pev->weapons &= ~( 1 << iRemovedId );
 	}
 
 	Kill();
@@ -236,6 +244,12 @@ void CSyringe::Inject( void )
 
 	if ( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 0 )
 		m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] = 0;
+
+	// ReCoF Option A: visible count exhausted -> one hidden extra syringe takes over
+	if ( !m_pPlayer->m_bInfiniteAmmo && m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 1 )
+		m_pPlayer->RcAmmoPullHidden( m_iPrimaryAmmoType );
+
+	RcDbgTrace( "[rc10] syringe Inject: visible=%d hidden=%d\n", m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType], m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] );
 
 	if ( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] >= 1 )
 	{
@@ -277,6 +291,10 @@ void CSyringe::BladeRetract( void )
 
 				if ( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 0 )
 					m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] = 0;
+
+				// ReCoF Option A: visible count exhausted -> one hidden extra syringe takes over
+				if ( !m_pPlayer->m_bInfiniteAmmo && m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] < 1 )
+					m_pPlayer->RcAmmoPullHidden( m_iPrimaryAmmoType );
 
 				if ( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] >= 1 )
 				{
@@ -434,6 +452,8 @@ void CSyringe::PrimaryAttack( void )
 		return;
 
 	pHealVictim = NULL;
+
+	RcDbgTrace( "[rc10] syringe PrimaryAttack: visible=%d hidden=%d\n", m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType], m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] );
 
 	SendWeaponAnim( SYRINGE_USE );
 

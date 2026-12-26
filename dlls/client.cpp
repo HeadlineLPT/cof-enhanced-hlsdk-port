@@ -981,10 +981,12 @@ void ClientCommand( edict_t *pEntity )
 	if ( GetClassPtr((CBasePlayer *)pev)->m_bInPhoneCall )
 		return;
 
-	if ( GetClassPtr((CBasePlayer *)pev)->m_iUsingComputerOrPhone == 1 && !strstr( pcmd, "freeze" ) && !strstr( pcmd, "stopcomputer" ) && !strstr( pcmd, "unfreeze" ) && !strstr( pcmd, "computercheck" ) )
+	// computer
+	if ( GetClassPtr((CBasePlayer *)pev)->m_iUsingComputerOrPhone == 1 && !strstr( pcmd, "freeze" ) && !strstr( pcmd, "stopcomputer" ) && !strstr( pcmd, "unfreeze" ) && !strstr( pcmd, "computercheck" ) && !strstr( pcmd, "closedocument" ) )
 		return;
 
-	if ( GetClassPtr((CBasePlayer *)pev)->m_iUsingComputerOrPhone == 2 && !strstr( pcmd, "freeze" ) && !strstr( pcmd, "unfreeze" ) && !strstr( pcmd, "phonenumber" ) )
+	// phone
+	if ( GetClassPtr((CBasePlayer *)pev)->m_iUsingComputerOrPhone == 2 && !strstr( pcmd, "freeze" ) && !strstr( pcmd, "unfreeze" ) && !strstr( pcmd, "phonenumber" ) && !strstr( pcmd, "closedocument" ) )
 		return;
 
 	if ( FStrEq(pcmd, "VModEnable") ) //LRC - shut up about VModEnable...
@@ -1220,11 +1222,15 @@ void ClientCommand( edict_t *pEntity )
 		if ( pPlayer )
 		{
 			int quickslotnumber = atoi( CMD_ARGV(1) );
+			if ( !pPlayer->RcInventorySlotValid( quickslotnumber ) )
+				return;
+
 			pPlayer->m_iQuickSlotSlot[1] = quickslotnumber;
 
-			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber] ) ), "weapon_", 7 ) )
+			// only weapons go into the quick slots
+			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber ) ) ), "weapon_", 7 ) )
 			{
-				strcpy( pPlayer->m_sQuickSel1, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber] ) ) );
+				strcpy( pPlayer->m_sQuickSel1, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber ) ) ) );
 			}
 			else
 			{
@@ -1239,11 +1245,15 @@ void ClientCommand( edict_t *pEntity )
 		if ( pPlayer )
 		{
 			int quickslotnumber2 = atoi( CMD_ARGV(1) );
+			if ( !pPlayer->RcInventorySlotValid( quickslotnumber2 ) )
+				return;
+
 			pPlayer->m_iQuickSlotSlot[2] = quickslotnumber2;
 
-			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber2] ) ), "weapon_", 7 ) )
+			// only weapons go into the quick slots
+			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber2 ) ) ), "weapon_", 7 ) )
 			{
-				strcpy( pPlayer->m_sQuickSel2, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber2] ) ) );
+				strcpy( pPlayer->m_sQuickSel2, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber2 ) ) ) );
 			}
 			else
 			{
@@ -1258,11 +1268,15 @@ void ClientCommand( edict_t *pEntity )
 		if ( pPlayer )
 		{
 			int quickslotnumber3 = atoi( CMD_ARGV(1) );
+			if ( !pPlayer->RcInventorySlotValid( quickslotnumber3 ) )
+				return;
+
 			pPlayer->m_iQuickSlotSlot[3] = quickslotnumber3;
 
-			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber3] ) ), "weapon_", 7 ) )
+			// only weapons go into the quick slots
+			if ( !strncmp( pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber3 ) ) ), "weapon_", 7 ) )
 			{
-				strcpy( pPlayer->m_sQuickSel3, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->inventorySlot[quickslotnumber3] ) ) );
+				strcpy( pPlayer->m_sQuickSel3, pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( quickslotnumber3 ) ) ) );
 			}
 			else
 			{
@@ -2148,6 +2162,12 @@ void ClientCommand( edict_t *pEntity )
 					strcpy( pPlayer->documentsstruct[i].turnsound, "nerds" );
 					strcpy( pPlayer->documentsstruct[i].title, "nerds" );
 					strcpy( pPlayer->documentsstruct[i].label, "nerds" );
+
+					// ReCoF (B103): remember the code-note state for the
+					// HUD-init resend (hidden, code, source 3 = window).
+					pPlayer->rcDocHidden[i] = 1;
+					pPlayer->rcDocCode[i] = pPlayer->m_iKeypadNumber;
+					pPlayer->rcDocCodeSource[i] = 3;
 
 					MESSAGE_BEGIN( MSG_ONE, gmsgAddNote, NULL, pPlayer->pev );
 						WRITE_BYTE( i );

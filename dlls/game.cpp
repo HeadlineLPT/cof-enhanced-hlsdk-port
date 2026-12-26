@@ -19,6 +19,10 @@
 
 static inline bool SteamAPI_Init() { return false; }
 
+#if defined(RCNH_SERVER_TEST_HOOKS) && RCNH_SERVER_TEST_HOOKS
+extern void RcnhRegisterServerTests( void );
+#endif
+
 cvar_t	displaysoundlist = {"displaysoundlist","0" };
 cvar_t	teamplay = {"mp_teamplay","0", FCVAR_SERVER };
 cvar_t	fraglimit = {"mp_fraglimit","0", FCVAR_SERVER };
@@ -483,9 +487,9 @@ cvar_t	*g_footsteps = NULL;
 // This gets called one time when the game is initialied
 void GameDLLInit( void )
 {
-	// Harmless smoke-test log line. This runs after the engine has installed
-	// the logging system, so it is expected to appear in the engine log.
-	ALERT( at_console, "[rcenh_abi_smoke] custom hl.dll active: GameDLLInit reached\n" );
+#if defined(RCNH_SERVER_TEST_HOOKS) && RCNH_SERVER_TEST_HOOKS
+	RcnhRegisterServerTests();
+#endif
 
 	SteamAPI_Init();
 

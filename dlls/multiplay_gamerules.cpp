@@ -432,8 +432,9 @@ void ApplyCFGSettingToPlayer( CBasePlayer *pPlayer )
 	}
 	while ( FindNextFile( hFind, &FindData ) > 0 );
 
-	for ( int i = 1; i <= 6; i++ )
-		pPlayer->InventoryMessage( i, pPlayer->inventorySlot[i], 0 );
+	const int inventorySlots = pPlayer->RcInventoryActiveSlots();
+	for ( int i = 1; i <= inventorySlots; i++ )
+		pPlayer->InventoryMessage( i, pPlayer->RcInventorySlot( i ), 0 );
 }
 
 void ApplyCFGSettingToPlayerLate( CBasePlayer *pPlayer )
@@ -535,8 +536,9 @@ void ApplyCFGSettingToPlayerLate( CBasePlayer *pPlayer )
 		}
 	}
 
-	for ( int i = 1; i <= 6; i++ )
-		pPlayer->InventoryMessage( i, pPlayer->inventorySlot[i], 0 );
+	const int inventorySlots = pPlayer->RcInventoryActiveSlots();
+	for ( int i = 1; i <= inventorySlots; i++ )
+		pPlayer->InventoryMessage( i, pPlayer->RcInventorySlot( i ), 0 );
 }
 
 class CMultiplayGameMgrHelper : public IVoiceGameMgrHelper

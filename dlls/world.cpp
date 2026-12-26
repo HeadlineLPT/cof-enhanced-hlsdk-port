@@ -557,8 +557,6 @@ float g_flWeaponCheat;
 
 void CWorld :: Spawn( void )
 {
-	ALERT( at_console, "[rcenh_abi_smoke] custom hl.dll active: CWorld::Spawn reached\n" );
-
 	g_fGameOver = FALSE;
 	Precache( );
 	g_flWeaponCheat = CVAR_GET_FLOAT( "sv_cheats" );  // Is the impulse 101 command allowed?

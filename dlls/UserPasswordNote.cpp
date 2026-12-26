@@ -207,7 +207,13 @@ void CPasswordNote::NoteUse( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_
 					m_pNoteDocument = pDoc;
 
 					if ( pPlayer )
+					{
 						pPlayer->m_pCurrentDocument = m_pNoteDocument;
+						// ReCoF: archive computer-read user/password notes at
+						// open time; closedocument is filtered by the computer
+						// command gate, so the close-time archive never ran.
+						pPlayer->AddDocument( m_pNoteDocument );
+					}
 				}
 			}
 		}

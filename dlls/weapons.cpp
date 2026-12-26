@@ -835,7 +835,13 @@ void CBasePlayerItem::DefaultTouch( CBaseEntity *pOther )
 	}
 
 	// can I have this?
-	if ( g_pGameRules && !g_pGameRules->CanHavePlayerItem( pPlayer, this ) )
+	const bool bRcCanHave = ( !g_pGameRules || g_pGameRules->CanHavePlayerItem( pPlayer, this ) != FALSE );
+
+	// ReCoF round-6 diagnostics: written to the server console / qconsole.log.
+	if ( FClassnameIs( edict(), "weapon_syringe" ) || FClassnameIs( edict(), "weapon_flare" ) || FClassnameIs( edict(), "weapon_glock" ) )
+		RcDbgTrace( "[rc6] touch %s iuser4=%d canHave=%d special=%d\n", STRING( pev->classname ), pev->iuser4, bRcCanHave, gSpecialItemGive );
+
+	if ( g_pGameRules && !bRcCanHave )
 	{
 		if ( FClassnameIs( edict(), "weapon_flare" ) )
 			UTIL_ProMessage( pPlayer, "I can't carry any more syringes.", 5, false );
@@ -886,7 +892,12 @@ void CBasePlayerItem::DefaultTouch( CBaseEntity *pOther )
 		}
 	}
 
-	if (pOther->AddPlayerItem( this ))
+	int bRcAdded = pOther->AddPlayerItem( this );
+
+	if ( FClassnameIs( edict(), "weapon_syringe" ) || FClassnameIs( edict(), "weapon_flare" ) || FClassnameIs( edict(), "weapon_glock" ) )
+		RcDbgTrace( "[rc6] AddPlayerItem(%s)=%d\n", STRING( pev->classname ), bRcAdded );
+
+	if ( bRcAdded )
 	{
 		AttachToPlayer( pPlayer );
 
@@ -1203,12 +1214,26 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		}
 		else
 		{
-			// complete the reload.
-			int j = Q_min( iMaxClip() - m_iClip, m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]);
+			// ReCoF Option A: hidden extra magazines are consumed first. One
+			// hidden magazine fills the clip to iMaxClip() without touching the
+			// visible reserve (the HUD reserve stays at its normal cap).
+			if ( ( iMaxClip() - m_iClip ) > 0 && m_iPrimaryAmmoType >= 0 && m_iPrimaryAmmoType < MAX_AMMO_SLOTS &&
+				m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] > 0 )
+			{
+				m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType]--;
+				m_iClip = iMaxClip();
 
-			// Add them to the clip
-			m_iClip += j;
-			m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= j;
+				RcDbgTrace( "[rc8] reload uses hidden magazine id=%d ammoIdx=%d left=%d\n", m_iId, m_iPrimaryAmmoType, m_pPlayer->rcExtraAmmo[m_iPrimaryAmmoType] );
+			}
+			else
+			{
+				// complete the reload.
+				int j = min( iMaxClip() - m_iClip, m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]);
+
+				// Add them to the clip
+				m_iClip += j;
+				m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= j;
+			}
 
 			m_pPlayer->TabulateAmmo();
 
@@ -1241,6 +1266,14 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 	{
 		if ( !m_pPlayer->IsOnLadder() )
 		{
+			// ReCoF Option A safety: a consumable whose visible count is already
+			// 0 while hidden extras remain (a state that bypassed the use-site
+			// pull, or a round-8 save) gets one hidden item pulled before firing
+			// so the hidden extras are never lost.
+			if ( iMaxClip() == -1 && PrimaryAmmoIndex() >= 0 && PrimaryAmmoIndex() < MAX_AMMO_SLOTS &&
+				!m_pPlayer->m_rgAmmo[PrimaryAmmoIndex()] && m_pPlayer->rcExtraAmmo[PrimaryAmmoIndex()] > 0 )
+				m_pPlayer->RcAmmoPullHidden( PrimaryAmmoIndex() );
+
 			if ( (m_iClip == 0 && pszAmmo1()) || (iMaxClip() == -1 && !m_pPlayer->m_rgAmmo[PrimaryAmmoIndex()] ) )
 			{
 				m_fFireOnEmpty = TRUE;
@@ -1473,6 +1506,8 @@ int CBasePlayerWeapon::UpdateClientData( CBasePlayer *pPlayer )
 
 	if ( bSend )
 	{
+		RcDbgTrace( "[rc7] CurWeapon SEND state=%d id=%d clip=%d this=%p active=%p clientActive=%p slot=%d\n", state, m_iId, m_iClip, this, pPlayer->m_pActiveItem, pPlayer->m_pClientActiveItem, slotnumber );
+
 		MESSAGE_BEGIN( MSG_ONE, gmsgCurWeapon, NULL, pPlayer->pev );
 			WRITE_BYTE( state );
 			WRITE_BYTE( m_iId );

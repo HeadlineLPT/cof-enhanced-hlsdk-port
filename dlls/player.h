@@ -17,6 +17,7 @@
 
 
 #include "pm_materials.h"
+#include "rc_inventory.h"
 #include <string>
 
 
@@ -152,6 +153,8 @@ struct documents
 	char title[64];
 	char label[48];
 };
+
+void RcDbgTrace( const char *pszFmt, ... );	// ReCoF round-7 diagnostics
 
 class CBasePlayer : public CBaseMonster
 {
@@ -289,6 +292,17 @@ public:
 	EHANDLE m_pCurrentDocument;
 	statistics playerstats;
 	documents documentsstruct[17];
+	// ReCoF (B103): AddNote state of documentsstruct[i]: hidden flag, the code
+	// shown by the client and its source (1 PC, 2 tape, 3 window, 4 phone).
+	int rcDocHidden[17];
+	int rcDocCode[17];
+	int rcDocCodeSource[17];
+	// ReCoF Option A: hidden background magazines (clip weapons: one full
+	// magazine per count) and hidden extra consumable items (syringe/flare: one
+	// item per count), indexed by ammo type index (m_rgAmmo / GetAmmoIndex).
+	int rcExtraAmmo[MAX_AMMO_SLOTS];
+	bool RcAmmoPullHidden( int iAmmo );
+	void RcCollapseLegacyDuplicates( void );
 	int transferredentity_message[51];
 	Vector transferredentity_origin[51];
 	int transferredentity_classname[51];
@@ -430,6 +444,31 @@ public:
 	int inventorySlotModels[7];
 	int inventorySlotClassname[7];
 	int ClientinventorySlot[7];
+	// ReCoF expanded inventory: the legacy save fields stay untouched; these
+	// separately named fields hold logical slots 7..18. Co-op and the story's
+	// three-slot mode stay at their original limits.
+	int inventorySlotExtra[RC_INVENTORY_EXTRA_SLOTS];
+	int inventorySlotModelsExtra[RC_INVENTORY_EXTRA_SLOTS];
+	int inventorySlotClassnameExtra[RC_INVENTORY_EXTRA_SLOTS];
+	int RcInventoryActiveSlots( void ) const;
+	bool RcInventorySlotValid( int slot ) const;
+	int &RcInventorySlot( int slot );
+	int &RcInventoryModel( int slot );
+	int &RcInventoryClassname( int slot );
+	// ReCoF Phase 5: several physical weapons of the same class may sit in
+	// different logical slots. A weapon's (saved) slotnumber binds it to its
+	// slot; saves from before this binding fall back to the first weapon of
+	// the class, as the retail slot->classname lookup did.
+	CBasePlayerItem *RcInventoryWeaponForSlot( int slotnum );
+	int RcInventoryBindWeaponSlot( CBasePlayerItem *pItem );
+	bool RcInventoryWantsExtraWeaponCopy( CBasePlayerItem *pItem );
+	int RcInventoryAddWeaponCopySlot( CBasePlayerItem *pItem );
+	void RcInventoryRollbackWeaponCopySlot( CBasePlayerItem *pItem );
+	void RcInventoryClearWeaponSlot( CBasePlayerItem *pItem );
+	bool RcInventoryWeaponIdOwned( int iId );
+	int RcInventoryClassCount( const char *pszClass );
+	bool RcSelectInventoryItem( CBasePlayerItem *pItem );
+	CBasePlayerItem *RcQuickSelectWeaponItem( int number );
 	int AddItemToInventory( int name, int model, int classname );
 	int IsSlotFree( int slot );
 	void PrintInventoryInfoDebug( void );
@@ -593,7 +632,7 @@ public:
 	int			m_iFOV;			// field of view
 	int			m_iClientFOV;	// client's known FOV
 
-	void ViewPunch( float p, float y, float r ); // buz - нагло спер из хл2
+	void ViewPunch( float p, float y, float r ); // buz - пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅ2
 	CRealCamera *m_pCamera;
 
 	// usable player items 
