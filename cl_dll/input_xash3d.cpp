@@ -31,6 +31,7 @@ extern cvar_t	*cl_forwardspeed;
 extern cvar_t	*cl_backspeed;
 extern cvar_t	*cl_pitchspeed;
 cvar_t	*cl_laddermode;
+extern int	g_iVisibleMouse;
 
 
 #define F 1U<<0	// Forward
@@ -183,6 +184,20 @@ void FWGSInput::IN_ClientMoveEvent( float forwardmove, float sidemove )
 {
 	//gEngfuncs.Con_Printf("IN_MoveEvent\n");
 
+	// Enhanced's controller panel gate only suppresses its engine-side
+	// fallback input. This client exports IN_ClientMoveEvent/LookEvent, so
+	// the engine sends the stick values here instead. While a CoF panel owns
+	// the cursor (g_iVisibleMouse is set by UpdateCursorState), the sticks
+	// must drive only the virtual cursor. Drop and clear the pending events
+	// so a leftover axis cannot turn into one frame of movement on close.
+	if( g_iVisibleMouse )
+	{
+		ac_forwardmove = 0.0f;
+		ac_sidemove = 0.0f;
+		ac_movecount = 0;
+		return;
+	}
+
 	ac_forwardmove += forwardmove;
 	ac_sidemove += sidemove;
 	ac_movecount++;
@@ -190,6 +205,13 @@ void FWGSInput::IN_ClientMoveEvent( float forwardmove, float sidemove )
 
 void FWGSInput::IN_ClientLookEvent( float relyaw, float relpitch )
 {
+	if( g_iVisibleMouse )
+	{
+		rel_yaw = 0.0f;
+		rel_pitch = 0.0f;
+		return;
+	}
+
 	rel_yaw += relyaw;
 	rel_pitch += relpitch;
 }
