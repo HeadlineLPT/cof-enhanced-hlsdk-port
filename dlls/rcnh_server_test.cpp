@@ -179,6 +179,203 @@ static void RcnhTestCodeNote_f( void )
 	RcDbgTrace( "[rcenh_test] code_note slot=%d hidden=1 code=%d source=1 note1='%s'\n", iNote, iCode, pPlayer->documentsstruct[iNote].note1 );
 }
 
+static CBasePlayerWeapon *RcnhTestFindWeapon( CBasePlayer *pPlayer, const char *pszClass )
+{
+	if ( !pPlayer )
+		return NULL;
+
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = pPlayer->m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			if ( FClassnameIs( pItem->pev, pszClass ) )
+				return (CBasePlayerWeapon *)pItem;
+		}
+	}
+	return NULL;
+}
+
+static CBasePlayerWeapon *RcnhTestNthWeapon( CBasePlayer *pPlayer, const char *pszClass, int iWant )
+{
+	if ( !pPlayer )
+		return NULL;
+
+	int iSeen = 0;
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = pPlayer->m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			if ( !FClassnameIs( pItem->pev, pszClass ) )
+				continue;
+			if ( iSeen == iWant )
+				return (CBasePlayerWeapon *)pItem;
+			iSeen++;
+		}
+	}
+	return NULL;
+}
+
+// Simulates a Phase-5-era visible duplicate copy for the migration and
+// multi-copy HUD tests. The current pickup path itself no longer creates
+// visible duplicates; it stores them in the hidden counter.
+static void RcnhTestLegacyDuplicate_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	CBasePlayerWeapon *pOriginal = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
+	if ( !pOriginal )
+	{
+		RcDbgTrace( "[rcenh_test] legacy_duplicate no original weapon_glock\n" );
+		return;
+	}
+
+	int iFreeSlot = 0;
+	for ( int i = RC_INVENTORY_LEGACY_SLOTS + 1; i <= pPlayer->RcInventoryActiveSlots(); i++ )
+	{
+		if ( pPlayer->IsSlotFree( pPlayer->RcInventorySlot( i ) ) )
+		{
+			iFreeSlot = i;
+			break;
+		}
+	}
+	if ( !iFreeSlot )
+	{
+		RcDbgTrace( "[rcenh_test] legacy_duplicate no free extra slot\n" );
+		return;
+	}
+
+	CBaseEntity *pEntity = CBaseEntity::Create( (char *)"weapon_glock", pPlayer->pev->origin + Vector( 1024, 0, 0 ), pPlayer->pev->angles, pPlayer->edict() );
+	if ( !pEntity )
+		return;
+
+	CBasePlayerWeapon *pCopy = (CBasePlayerWeapon *)pEntity;
+	pCopy->SetTouch( NULL );
+	pCopy->AddToPlayer( pPlayer );
+	pCopy->script = pOriginal->script;
+	pCopy->pev->model = pOriginal->pev->model;
+	pCopy->slotnumber = iFreeSlot;
+	pCopy->m_iClip = 4;
+	pOriginal->m_iClip = 13;
+
+	pCopy->m_pNext = pPlayer->m_rgpPlayerItems[pCopy->iItemSlot()];
+	pPlayer->m_rgpPlayerItems[pCopy->iItemSlot()] = pCopy;
+	pPlayer->RcInventorySlot( iFreeSlot ) = pOriginal->script;
+	pPlayer->RcInventoryModel( iFreeSlot ) = pOriginal->pev->model;
+	pPlayer->RcInventoryClassname( iFreeSlot ) = pCopy->pev->classname;
+
+	pPlayer->InventoryMessage( iFreeSlot, pPlayer->RcInventorySlot( iFreeSlot ), 0 );
+
+	RcDbgTrace( "[rcenh_test] legacy_duplicate created class=weapon_glock slot=%d originalClip=%d copyClip=%d classCount=%d\n",
+		iFreeSlot, pOriginal->m_iClip, pCopy->m_iClip, pPlayer->RcInventoryClassCount( "weapon_glock" ) );
+}
+
+static void RcnhTestLegacyCollapse_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const int iAmmo = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iBeforeCount = pPlayer->RcInventoryClassCount( "weapon_glock" );
+	const int iBeforeExtra = iAmmo >= 0 ? pPlayer->rcExtraAmmo[iAmmo] : -1;
+
+	pPlayer->RcCollapseLegacyDuplicates();
+
+	RcDbgTrace( "[rcenh_test] legacy_collapse visibleWeaponsBefore=%d after=%d extraBefore=%d after=%d\n",
+		iBeforeCount, pPlayer->RcInventoryClassCount( "weapon_glock" ), iBeforeExtra, iAmmo >= 0 ? pPlayer->rcExtraAmmo[iAmmo] : -1 );
+}
+
+static void RcnhTestShowGlock0_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestNthWeapon( pPlayer, "weapon_glock", 0 );
+	if ( !pWeapon )
+		return;
+	pPlayer->SwitchWeapon( pWeapon );
+	RcDbgTrace( "[rcenh_test] show_glock index=0 slot=%d clip=%d hidden=%d reserve=%d\n",
+		pWeapon->slotnumber, pWeapon->m_iClip, pPlayer->rcExtraAmmo[CBasePlayer::GetAmmoIndex( "glock" )], pPlayer->m_rgAmmo[CBasePlayer::GetAmmoIndex( "glock" )] );
+}
+
+static void RcnhTestShowGlock1_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestNthWeapon( pPlayer, "weapon_glock", 1 );
+	if ( !pWeapon )
+		return;
+	pPlayer->SwitchWeapon( pWeapon );
+	RcDbgTrace( "[rcenh_test] show_glock index=1 slot=%d clip=%d hidden=%d reserve=%d\n",
+		pWeapon->slotnumber, pWeapon->m_iClip, pPlayer->rcExtraAmmo[CBasePlayer::GetAmmoIndex( "glock" )], pPlayer->m_rgAmmo[CBasePlayer::GetAmmoIndex( "glock" )] );
+}
+
+static void RcnhTestGlockSetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
+	if ( !pWeapon )
+		return;
+
+	const int iAmmo = CBasePlayer::GetAmmoIndex( "glock" );
+	pPlayer->m_rgAmmo[iAmmo] = 150;
+	pPlayer->rcExtraAmmo[iAmmo] = 1;
+	pWeapon->m_iClip = pWeapon->iMaxClip() - 3;
+	pWeapon->m_fInReload = 0;
+	pPlayer->SwitchWeapon( pWeapon );
+
+	RcDbgTrace( "[rcenh_test] glock_reload_setup clip=%d maxClip=%d reserve=%d hidden=%d active='%s'\n",
+		pWeapon->m_iClip, pWeapon->iMaxClip(), pPlayer->m_rgAmmo[iAmmo], pPlayer->rcExtraAmmo[iAmmo],
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+}
+
+static void RcnhTestGlockReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
+	if ( !pWeapon )
+		return;
+	const int iAmmo = CBasePlayer::GetAmmoIndex( "glock" );
+	RcDbgTrace( "[rcenh_test] glock_reload_report clip=%d maxClip=%d reserve=%d hidden=%d active='%s' inReload=%d\n",
+		pWeapon->m_iClip, pWeapon->iMaxClip(), pPlayer->m_rgAmmo[iAmmo], pPlayer->rcExtraAmmo[iAmmo],
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)", pWeapon->m_fInReload );
+}
+
+static void RcnhTestShotgunSetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_shotgun" );
+	if ( !pWeapon )
+	{
+		pPlayer->GiveNamedItem( "weapon_shotgun", false, true );
+		pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_shotgun" );
+	}
+	if ( !pWeapon )
+		return;
+
+	const int iAmmo = pWeapon->m_iPrimaryAmmoType;
+	pPlayer->m_rgAmmo[iAmmo] = 1;
+	pPlayer->rcExtraAmmo[iAmmo] = 1;
+	pWeapon->m_iClip = 0;
+	pWeapon->m_fInReload = 0;
+	pPlayer->SwitchWeapon( pWeapon );
+
+	RcDbgTrace( "[rcenh_test] shotgun_reload_setup clip=%d maxClip=%d reserve=%d hidden=%d active='%s'\n",
+		pWeapon->m_iClip, pWeapon->iMaxClip(), pPlayer->m_rgAmmo[iAmmo], pPlayer->rcExtraAmmo[iAmmo],
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+}
+
+static void RcnhTestShotgunReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_shotgun" );
+	if ( !pWeapon )
+		return;
+	const int iAmmo = pWeapon->m_iPrimaryAmmoType;
+	RcDbgTrace( "[rcenh_test] shotgun_reload_report clip=%d maxClip=%d reserve=%d hidden=%d active='%s' inReload=%d\n",
+		pWeapon->m_iClip, pWeapon->iMaxClip(), pPlayer->m_rgAmmo[iAmmo], pPlayer->rcExtraAmmo[iAmmo],
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)", pWeapon->m_fInReload );
+}
+
 void RcnhRegisterServerTests( void )
 {
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_pickup", RcnhTestHiddenPickup_f );
@@ -187,6 +384,14 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_pull_hidden", RcnhTestPullHidden_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_fill_inventory", RcnhTestFillInventory_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_code_note", RcnhTestCodeNote_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_legacy_duplicate", RcnhTestLegacyDuplicate_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_legacy_collapse", RcnhTestLegacyCollapse_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_show_glock_0", RcnhTestShowGlock0_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_show_glock_1", RcnhTestShowGlock1_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_glock_setup", RcnhTestGlockSetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_glock_report", RcnhTestGlockReport_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_shotgun_setup", RcnhTestShotgunSetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_shotgun_report", RcnhTestShotgunReport_f );
 }
 
 #endif

@@ -6,9 +6,20 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <io.h>
+#define strcasecmp _stricmp
+#define stat _stat64
+#define mkdir(p, mode) _mkdir(p)
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+#else
 #include <dirent.h>
 #include <unistd.h>
 #include <strings.h>
+#endif
 
 #define WAVFIX_VERSION 2
 #define WAVFIX_MAXRATE 65535
@@ -475,6 +486,65 @@ static bool IsWav( const char *name )
 	return n > 4 && !strcasecmp( name + n - 4, ".wav" );
 }
 
+#if defined(_WIN32)
+static void ScanSoundDir( const char *gamedir, const char *rel, int depth )
+{
+	char path[2048];
+	snprintf( path, sizeof( path ), "%s/%s", gamedir, rel );
+
+	char pattern[2080];
+	snprintf( pattern, sizeof( pattern ), "%s/*", path );
+
+	_finddata_t ent;
+	intptr_t hFind = _findfirst( pattern, &ent );
+	if ( hFind == -1 )
+		return;
+
+	do
+	{
+		if ( ent.name[0] == '.' )
+			continue;
+
+		char childrel[1536];
+		char child[2048];
+		snprintf( childrel, sizeof( childrel ), "%s/%s", rel, ent.name );
+		snprintf( child, sizeof( child ), "%s/%s", gamedir, childrel );
+
+		struct stat st;
+		if ( stat( child, &st ))
+			continue;
+		if ( S_ISDIR( st.st_mode ))
+		{
+			if ( depth < 16 )
+				ScanSoundDir( gamedir, childrel, depth + 1 );
+			continue;
+		}
+
+		if ( !IsWav( ent.name ))
+			continue;
+
+		WavFormat f;
+		if ( !ReadHeaderFormat( child, &f ) || EngineCanLoad( &f ) || !CanConvert( &f ))
+			continue;
+
+		char dst[2048];
+		snprintf( dst, sizeof( dst ), "%s/custom/%s", gamedir, childrel );
+
+		struct stat dst_st;
+		WavFormat df;
+		if ( !stat( dst, &dst_st ) && dst_st.st_size > 0 && dst_st.st_mtime >= st.st_mtime
+			&& ReadHeaderFormat( dst, &df ) && EngineCanLoad( &df ))
+			continue;
+
+		if ( ConvertWav( child, dst ))
+			g_iCoFWavFixed++;
+		else
+			g_iCoFWavFailed++;
+	} while ( _findnext( hFind, &ent ) == 0 );
+
+	_findclose( hFind );
+}
+#else
 static void ScanSoundDir( const char *gamedir, const char *rel, int depth )
 {
 	char path[2048];
@@ -535,6 +605,7 @@ static void ScanSoundDir( const char *gamedir, const char *rel, int depth )
 
 	closedir( d );
 }
+#endif
 
 static void RunWavFix( void )
 {

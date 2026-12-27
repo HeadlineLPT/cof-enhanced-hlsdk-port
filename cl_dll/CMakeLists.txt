@@ -206,13 +206,6 @@ list(APPEND CLDLL_SOURCES
 	../game_shared/voice_status.cpp
 )
 
-if(MSVC)
-	# wavfix.cpp is POSIX-only (dirent/unistd). The Windows build keeps the
-	# entry point but does not scan/rewrite Steam WAV files.
-	list(REMOVE_ITEM CLDLL_SOURCES wavfix.cpp)
-	list(APPEND CLDLL_SOURCES wavfix_stub.cpp)
-endif()
-
 if (HAVE_STRLCPY)
 	add_definitions(-DHAVE_STRLCPY)
 else()
