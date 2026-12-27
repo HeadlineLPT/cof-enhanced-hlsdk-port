@@ -10,6 +10,7 @@
 #include "weapons.h"
 
 extern int gmsgAddNote;
+extern int gmsgSaveLoad;
 
 static CBasePlayer *RcnhTestPlayer( void )
 {
@@ -376,6 +377,58 @@ static void RcnhTestShotgunReport_f( void )
 		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)", pWeapon->m_fInReload );
 }
 
+static void RcnhTestSendSaveLoad( int iMode, const char *pszLabel )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	MESSAGE_BEGIN( MSG_ONE, gmsgSaveLoad, NULL, pPlayer->pev );
+		WRITE_BYTE( iMode );
+		if ( !iMode )
+			WRITE_STRING( pszLabel ? pszLabel : "Unknown area" );
+	MESSAGE_END();
+
+	RcDbgTrace( "[rcenh_test] save_load_ui mode=%d label='%s' map='%s'\n", iMode,
+		pszLabel ? pszLabel : "", STRING( gpGlobals->mapname ));
+}
+
+static void RcnhTestTapeSaveUi_f( void )
+{
+	RcnhTestSendSaveLoad( 0, "Saxon Avenue" );
+}
+
+static void RcnhTestTapeLoadUi_f( void )
+{
+	RcnhTestSendSaveLoad( 1, NULL );
+}
+
+static void RcnhTestSaveStateReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	int iOccupied = 0;
+	for ( int i = 1; i <= pPlayer->RcInventoryActiveSlots(); i++ )
+	{
+		if ( !pPlayer->IsSlotFree( pPlayer->RcInventorySlot( i ) ) )
+			iOccupied++;
+	}
+
+	const int iGlock = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iSyringe = CBasePlayer::GetAmmoIndex( "syringe" );
+	const int iFlare = CBasePlayer::GetAmmoIndex( "flare" );
+
+	RcDbgTrace( "[rcenh_test] save_state map='%s' activeSlots=%d occupied=%d note12Hidden=%d note12Code=%d note12Src=%d hiddenGlock=%d hiddenSyringe=%d hiddenFlare=%d glockReserve=%d\n",
+		STRING( gpGlobals->mapname ), pPlayer->RcInventoryActiveSlots(), iOccupied,
+		pPlayer->rcDocHidden[12], pPlayer->rcDocCode[12], pPlayer->rcDocCodeSource[12],
+		iGlock >= 0 ? pPlayer->rcExtraAmmo[iGlock] : -1,
+		iSyringe >= 0 ? pPlayer->rcExtraAmmo[iSyringe] : -1,
+		iFlare >= 0 ? pPlayer->rcExtraAmmo[iFlare] : -1,
+		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1 );
+}
+
 void RcnhRegisterServerTests( void )
 {
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_pickup", RcnhTestHiddenPickup_f );
@@ -392,6 +445,9 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_glock_report", RcnhTestGlockReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_shotgun_setup", RcnhTestShotgunSetup_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_shotgun_report", RcnhTestShotgunReport_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_tape_save_ui", RcnhTestTapeSaveUi_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_tape_load_ui", RcnhTestTapeLoadUi_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_save_state_report", RcnhTestSaveStateReport_f );
 }
 
 #endif

@@ -159,10 +159,12 @@ void DLLEXPORT HUD_PlayerMove( struct playermove_s *ppmove, int server )
 static int ( *g_pfnEngineServerCmd )( const char *szCmdString );
 static int ( *g_pfnEngineServerCmdUnreliable )( const char *szCmdString );
 
+// Keep savehack out of this client-side interception. SendServerCmd below
+// forwards the tape-recorder request as the engine's own "save cofsaveN"
+// command; turning it into pfnClientCmd here makes it an unknown local
+// console command, so only the client's metadata label would be written.
 static int EngineHackCmd( const char *szCmdString )
 {
-	char szCmd[256];
-
 	if( strstr( szCmdString, "optionshack" ))
 	{
 		const char *pszArg = strstr( szCmdString, "optionshack" ) + strlen( "optionshack" );
@@ -186,27 +188,39 @@ static int EngineHackCmd( const char *szCmdString )
 		return 1;
 	}
 
-	if( strstr( szCmdString, "savehack" ))
-	{
-		const char *pszArg = strstr( szCmdString, "savehack" ) + strlen( "savehack" );
-
-		while( *pszArg == ' ' )
-			pszArg++;
-
-		snprintf( szCmd, sizeof( szCmd ), "savehack %s", pszArg );
-
-		if( !strchr( szCmd, '\n' ))
-			strncat( szCmd, "\n", sizeof( szCmd ) - strlen( szCmd ) - 1 );
-
-		gEngfuncs.pfnClientCmd( szCmd );
-		return 1;
-	}
-
 	return 0;
 }
 
 static int SendServerCmd( const char *szCmdString )
 {
+	// The original client sends "savehack cofsaveN" after the tape-edit
+	// delay. Enhanced's engine handler turns that into "save cofsaveN" in the
+	// engine command buffer; do that here as well. Sending "save" as a network
+	// server command would reach only the game DLL's ClientCommand (which does
+	// not know the built-in save command), so queue it locally instead.
+	if( !strncmp( szCmdString, "savehack ", 9 ))
+	{
+		const char *pszSlot = szCmdString + 9;
+
+		if( !strncmp( pszSlot, "cofsave", 7 ))
+		{
+			const char slot = pszSlot[7];
+			const char *tail = pszSlot + 8;
+
+			while( *tail == ' ' || *tail == '\t' || *tail == '\r' || *tail == '\n' )
+				tail++;
+
+			if( slot >= '1' && slot <= '5' && !*tail )
+			{
+				char szSaveCmd[32];
+
+				snprintf( szSaveCmd, sizeof( szSaveCmd ), "save cofsave%c\n", slot );
+				gEngfuncs.pfnClientCmd( szSaveCmd );
+				return 1;
+			}
+		}
+	}
+
 	if( EngineHackCmd( szCmdString ))
 		return 0;
 
@@ -215,9 +229,6 @@ static int SendServerCmd( const char *szCmdString )
 
 static int SendServerCmdUnreliable( const char *szCmdString )
 {
-	if( strstr( szCmdString, "savehack" ) && EngineHackCmd( szCmdString ))
-		return 0;
-
 	return g_pfnEngineServerCmdUnreliable( szCmdString );
 }
 
