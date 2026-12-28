@@ -1519,6 +1519,29 @@ int CBasePlayerWeapon::UpdateClientData( CBasePlayer *pPlayer )
 		pPlayer->m_fWeapon = TRUE;
 	}
 
+	// Keep the client's per-weapon reserve cache seeded for weapons that are
+	// not running ItemPostFrame: after a save restore the hand weapons of a
+	// restored dual-wield item are inactive, so they never send WpnInfo on
+	// their own and the HUD (including Enhanced's HUD remake) shows 0 spare
+	// magazines. old_m_iAmmo is not part of the save data, so the first
+	// UpdateClientData after a restore re-sends the current reserve. The
+	// active weapon's own ItemPostFrame/deploy send is then already satisfied.
+	if ( pPlayer && m_iPrimaryAmmoType >= 0 && m_iPrimaryAmmoType < MAX_AMMO_SLOTS )
+	{
+		int iReserve = pPlayer->m_rgAmmo[m_iPrimaryAmmoType];
+
+		if ( old_m_iAmmo != iReserve )
+		{
+			MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pPlayer->pev );
+				WRITE_BYTE( m_iId );
+				WRITE_BYTE( iMaxClip() );
+				WRITE_SHORT( iReserve );
+			MESSAGE_END();
+
+			old_m_iAmmo = iReserve;
+		}
+	}
+
 	if ( m_pNext )
 		m_pNext->UpdateClientData( pPlayer );
 

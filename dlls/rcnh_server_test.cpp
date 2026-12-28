@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "player.h"
 #include "weapons.h"
+#include <stdlib.h>
 
 extern int gmsgAddNote;
 extern int gmsgSaveLoad;
@@ -494,6 +495,87 @@ static void RcnhTestMapAmmoGlock_f( void )
 		pPlayer->m_rgAmmo[iAmmo] );
 }
 
+static void RcnhTestGive_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+	{
+		RcDbgTrace( "[rcenh_test] give no player\n" );
+		return;
+	}
+
+	const char *pszClass = g_engfuncs.pfnCmd_Argv( 1 );
+	if ( !pszClass || !*pszClass )
+	{
+		RcDbgTrace( "[rcenh_test] give usage: rcnh_test_give <weapon_*|ammo_*|item_*> [count]\n" );
+		return;
+	}
+
+	if ( strncmp( pszClass, "weapon_", 7 ) && strncmp( pszClass, "ammo_", 5 ) && strncmp( pszClass, "item_", 5 ) )
+	{
+		RcDbgTrace( "[rcenh_test] give refused class='%s' (weapon_/ammo_/item_ only)\n", pszClass );
+		return;
+	}
+
+	int iCount = 1;
+	if ( g_engfuncs.pfnCmd_Argc() >= 3 )
+		iCount = atoi( g_engfuncs.pfnCmd_Argv( 2 ) );
+	if ( iCount < 1 )
+		iCount = 1;
+	if ( iCount > 20 )
+		iCount = 20;
+
+	for ( int i = 0; i < iCount; i++ )
+		pPlayer->GiveNamedItem( pszClass, false, true );
+
+	RcDbgTrace( "[rcenh_test] give class='%s' count=%d\n", pszClass, iCount );
+}
+
+static void RcnhTestDoctorSetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+	{
+		RcDbgTrace( "[rcenh_test] doctor no player\n" );
+		return;
+	}
+
+	Vector vecPos( -500.0f, 420.0f, 324.0f );
+	if ( g_engfuncs.pfnCmd_Argc() >= 4 )
+	{
+		vecPos.x = (float)atof( g_engfuncs.pfnCmd_Argv( 1 ) );
+		vecPos.y = (float)atof( g_engfuncs.pfnCmd_Argv( 2 ) );
+		vecPos.z = (float)atof( g_engfuncs.pfnCmd_Argv( 3 ) );
+	}
+
+	int iGun = 1;
+	if ( g_engfuncs.pfnCmd_Argc() >= 5 )
+		iGun = atoi( g_engfuncs.pfnCmd_Argv( 4 ) );
+	if ( iGun != 2 )
+		iGun = 1;
+
+	pPlayer->pev->health = 100.0f;
+	pPlayer->m_iDoctorWeapon = iGun;
+	UTIL_SetOrigin( pPlayer, vecPos );
+	pPlayer->pev->velocity = g_vecZero;
+
+	CBaseEntity *pBoss = UTIL_FindEntityByClassname( NULL, "monster_doctorboss" );
+	RcDbgTrace( "[rcenh_test] doctor_setup boss=%d gun=%d hp=%.1f origin=%.1f %.1f %.1f\n",
+		pBoss != NULL, iGun, pPlayer->pev->health,
+		pPlayer->pev->origin.x, pPlayer->pev->origin.y, pPlayer->pev->origin.z );
+}
+
+static void RcnhTestDoctorReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBaseEntity *pBoss = UTIL_FindEntityByClassname( NULL, "monster_doctorboss" );
+
+	RcDbgTrace( "[rcenh_test] doctor_report player=%d hp=%.1f origin=%.1f %.1f %.1f boss=%d bossHealth=%.1f\n",
+		pPlayer != NULL, pPlayer ? pPlayer->pev->health : -1.0f,
+		pPlayer ? pPlayer->pev->origin.x : 0.0f, pPlayer ? pPlayer->pev->origin.y : 0.0f, pPlayer ? pPlayer->pev->origin.z : 0.0f,
+		pBoss != NULL, pBoss ? pBoss->pev->health : -1.0f );
+}
+
 void RcnhRegisterServerTests( void )
 {
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_pickup", RcnhTestHiddenPickup_f );
@@ -515,6 +597,9 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_save_state_report", RcnhTestSaveStateReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_dualwield_glocks", RcnhTestDualWieldGlocks_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_give", RcnhTestGive_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor", RcnhTestDoctorSetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor_report", RcnhTestDoctorReport_f );
 }
 
 #endif
