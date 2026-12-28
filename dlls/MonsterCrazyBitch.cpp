@@ -60,6 +60,7 @@ public:
 	void AlertSound( void );
 	void AttackSound( void );
 	void Killed( entvars_t *pevAttacker, int iGib );
+	void UpdateOnRemove( void );
 	void SetActivity ( Activity NewActivity );
 
 	static const char *pAttackSounds[];
@@ -446,6 +447,9 @@ void CCrazyBitch :: Killed( entvars_t *pevAttacker, int iGib )
 
 	// clear the deceased's sound channels.(may have been firing or reloading when killed)
 	EMIT_SOUND(ENT(pev), CHAN_WEAPON, "common/null.wav", 1, ATTN_NORM);
+	// The subway CrazyBitch's alert/pain growls are long clips on CHAN_VOICE;
+	// clear that channel too (the old code only cleared CHAN_WEAPON).
+	EMIT_SOUND(ENT(pev), CHAN_VOICE, "common/null.wav", 1, ATTN_NORM);
 	m_IdealMonsterState = MONSTERSTATE_DEAD;
 	// Make sure this condition is fired too (TakeDamage breaks out before this happens on death)
 	SetConditions( bits_COND_LIGHT_DAMAGE );
@@ -477,6 +481,14 @@ void CCrazyBitch :: Killed( entvars_t *pevAttacker, int iGib )
 	//pev->enemy = ENT( pevAttacker );//why? (sjb)
 
 	m_IdealMonsterState = MONSTERSTATE_DEAD;
+}
+
+void CCrazyBitch :: UpdateOnRemove( void )
+{
+	// Map relays may remove the monster without going through Killed.
+	EMIT_SOUND( edict(), CHAN_VOICE, "common/null.wav", 1, ATTN_NORM );
+	EMIT_SOUND( edict(), CHAN_AUTO, "common/null.wav", 1, ATTN_NORM );
+	CBaseEntity::UpdateOnRemove();
 }
 
 //=========================================================

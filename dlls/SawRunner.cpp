@@ -50,6 +50,7 @@ public:
 	void AlertSound( void );
 	void AttackSound( void );
 	void Killed( entvars_t *pevAttacker, int iGib );
+	void UpdateOnRemove( void );
 
 	static const char *pAttackSounds[];
 	static const char *pAlertSounds[];
@@ -396,4 +397,12 @@ void CSawrunner :: Killed( entvars_t *pevAttacker, int iGib )
 	//pev->enemy = ENT( pevAttacker );//why? (sjb)
 
 	m_IdealMonsterState = MONSTERSTATE_DEAD;
+}
+
+void CSawrunner :: UpdateOnRemove( void )
+{
+	// The chainsaw loop is started by AlertSound and used to survive a
+	// trigger_relay killtarget/UTIL_Remove (which does not call Killed).
+	STOP_SOUND( edict(), CHAN_AUTO, "boss/sawer/chainsaw_loop.wav" );
+	CBaseEntity::UpdateOnRemove();
 }

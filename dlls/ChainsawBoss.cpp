@@ -49,6 +49,7 @@ public:
 	void AlertSound( void );
 	void AttackSound( void );
 	void Killed( entvars_t *pevAttacker, int iGib );
+	void UpdateOnRemove( void );
 
 	static const char *pAttackSounds[];
 	static const char *pAlertSounds[];
@@ -403,6 +404,12 @@ int CChainsawBoss::IgnoreConditions ( void )
 void CChainsawBoss :: KillMonster( void )
 {
 	UTIL_Remove( this );
+}
+
+void CChainsawBoss :: UpdateOnRemove( void )
+{
+	STOP_SOUND( edict(), CHAN_AUTO, "boss/sawer/chainsaw_loop.wav" );
+	CBaseEntity::UpdateOnRemove();
 }
 
 void CChainsawBoss :: MonsterThink( void )

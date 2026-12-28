@@ -58,12 +58,15 @@ CNoteDocument::CNoteDocument( int iTrans, int iRemoveMe, int x, int y, int wide,
 	m_pImageLabel->setVisible( true );
 	m_pImageLabel->setParent( m_pPanel );
 
-	m_pCancelLabel = new CImageLabel( "notecancel", -5, -5 );
+	// The note panel is centred, so its old 0,0 close button sat near the
+	// middle of the screen. Keep the close control in the upper-left corner
+	// of the full-screen note layer instead.
+	m_pCancelLabel = new CImageLabel( "notecancel", 8, 8 );
 	m_pCancelLabel->setVisible( true );
-	m_pCancelLabel->setParent( m_pPanel );
+	m_pCancelLabel->setParent( this );
 
-	m_pCloseButton = new CommandButton( "", 0, 0, 20, 20, true, true );
-	m_pCloseButton->setParent( m_pPanel );
+	m_pCloseButton = new CommandButton( "", 8, 8, 20, 20, true, true );
+	m_pCloseButton->setParent( this );
 	m_pCloseButton->addActionSignal( new CNoteDocumentHandler_Command( this, 3 ) );
 
 	pButton = new CommandButton( "", 38, 411, 33, 33, true, true );

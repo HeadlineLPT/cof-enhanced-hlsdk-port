@@ -639,6 +639,7 @@ void CDoctorBoss :: MonsterThink( void )
 						{
 							m_flNextShoot = gpGlobals->time + RANDOM_FLOAT( 0.5, 1.5 );
 							m_iClip--;
+							RcDbgTrace( "[rc7] doctor_shot activity=%d gun=%d hp=%.1f\n", m_iActivity, m_iGunType, pPlayer->pev->health );
 
 							if ( m_iGunType == 1 )
 							{
@@ -662,7 +663,11 @@ void CDoctorBoss :: MonsterThink( void )
 								CBaseEntity *pHit = CBaseEntity::Instance( tr.pHit );
 
 								if ( pHit && pHit->IsPlayer() )
-									pPlayer->TakeDamage( pev, pev, gSkillData.doctorP345, DMG_BULLET );
+									{
+										const float flDocHealthBefore = pPlayer->pev->health;
+										pPlayer->TakeDamage( pev, pev, gSkillData.doctorP345, DMG_BULLET );
+										RcDbgTrace( "[rc7] doctor_hit gun=%d hp=%.1f -> %.1f\n", m_iGunType, flDocHealthBefore, pPlayer->pev->health );
+									}
 
 								UTIL_EmitAmbientSound( edict(), BoneOrigin, "weapons/p345/p345_fire.wav", 1, ATTN_NONE, 0, 100 + RANDOM_LONG( -10, 10 ) );
 
@@ -695,7 +700,11 @@ void CDoctorBoss :: MonsterThink( void )
 								CBaseEntity *pHit = CBaseEntity::Instance( tr.pHit );
 
 								if ( pHit && pHit->IsPlayer() )
-									pPlayer->TakeDamage( pev, pev, gSkillData.doctorRevolver, DMG_BULLET );
+									{
+										const float flDocHealthBefore = pPlayer->pev->health;
+										pPlayer->TakeDamage( pev, pev, gSkillData.doctorRevolver, DMG_BULLET );
+										RcDbgTrace( "[rc7] doctor_hit gun=%d hp=%.1f -> %.1f\n", m_iGunType, flDocHealthBefore, pPlayer->pev->health );
+									}
 
 								UTIL_EmitAmbientSound( edict(), BoneOrigin, "weapons/revolver/revolver_fire.wav", 1, ATTN_NONE, 0, 100 + RANDOM_LONG( -10, 10 ) );
 
@@ -766,6 +775,7 @@ void CDoctorBoss :: MonsterThink( void )
 						{
 							m_flNextShoot = gpGlobals->time + RANDOM_FLOAT( 0.5, 1.5 );
 							m_iClip--;
+							RcDbgTrace( "[rc7] doctor_shot activity=%d gun=%d hp=%.1f\n", m_iActivity, m_iGunType, pPlayer->pev->health );
 
 							if ( m_iGunType == 1 )
 							{
@@ -789,7 +799,11 @@ void CDoctorBoss :: MonsterThink( void )
 								CBaseEntity *pHit = CBaseEntity::Instance( tr.pHit );
 
 								if ( pHit && pHit->IsPlayer() )
-									pPlayer->TakeDamage( pev, pev, gSkillData.doctorP345, DMG_BULLET );
+									{
+										const float flDocHealthBefore = pPlayer->pev->health;
+										pPlayer->TakeDamage( pev, pev, gSkillData.doctorP345, DMG_BULLET );
+										RcDbgTrace( "[rc7] doctor_hit gun=%d hp=%.1f -> %.1f\n", m_iGunType, flDocHealthBefore, pPlayer->pev->health );
+									}
 
 								UTIL_EmitAmbientSound( edict(), BoneOrigin, "weapons/p345/p345_fire.wav", 1, ATTN_NONE, 0, 100 + RANDOM_LONG( -10, 10 ) );
 
@@ -822,7 +836,11 @@ void CDoctorBoss :: MonsterThink( void )
 								CBaseEntity *pHit = CBaseEntity::Instance( tr.pHit );
 
 								if ( pHit && pHit->IsPlayer() )
-									pPlayer->TakeDamage( pev, pev, gSkillData.doctorRevolver, DMG_BULLET );
+									{
+										const float flDocHealthBefore = pPlayer->pev->health;
+										pPlayer->TakeDamage( pev, pev, gSkillData.doctorRevolver, DMG_BULLET );
+										RcDbgTrace( "[rc7] doctor_hit gun=%d hp=%.1f -> %.1f\n", m_iGunType, flDocHealthBefore, pPlayer->pev->health );
+									}
 
 								UTIL_EmitAmbientSound( edict(), BoneOrigin, "weapons/revolver/revolver_fire.wav", 1, ATTN_NONE, 0, 100 + RANDOM_LONG( -10, 10 ) );
 

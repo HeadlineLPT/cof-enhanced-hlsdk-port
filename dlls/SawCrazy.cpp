@@ -44,6 +44,7 @@ public:
 	void MonsterThink( void );
 	void EXPORT SawTouch( CBaseEntity *pOther );
 	void Killed( entvars_t *pevAttacker, int iGib );
+	void UpdateOnRemove( void );
 
 	// No range attacks
 	BOOL CheckRangeAttack1 ( float flDot, float flDist ) { return FALSE; }
@@ -257,6 +258,12 @@ void CSawCrazy :: Killed( entvars_t *pevAttacker, int iGib )
 	//pev->enemy = ENT( pevAttacker );//why? (sjb)
 
 	m_IdealMonsterState = MONSTERSTATE_DEAD;
+}
+
+void CSawCrazy :: UpdateOnRemove( void )
+{
+	STOP_SOUND( edict(), CHAN_AUTO, "sawcrazy/dblsawloop.wav" );
+	CBaseEntity::UpdateOnRemove();
 }
 
 //=========================================================
