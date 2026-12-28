@@ -950,10 +950,28 @@ class CGlockAmmo : public CBasePlayerAmmo
 				return TRUE;
 			}
 		}
-		else if ( pOther->GiveAmmo( GLOCK_MAX_CLIP, "glock", 150, false ) != -1 )
+		else
 		{
-			EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
-			return TRUE;
+			if ( pOther->GiveAmmo( GLOCK_MAX_CLIP, "glock", 150, false ) != -1 )
+			{
+				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
+				return TRUE;
+			}
+
+			// ReCoF Option A: at the visible reserve cap an ammo_glock box
+			// used to reject the pickup ("can't carry anymore glock ammo").
+			// Store one hidden magazine instead, like a duplicate Glock at cap.
+			CBasePlayer *pPlayer = (CBasePlayer *)pOther;
+			const int iAmmo = CBasePlayer::GetAmmoIndex( "glock" );
+
+			if ( pOther->IsPlayer() && iAmmo >= 0 && iAmmo < MAX_AMMO_SLOTS )
+			{
+				pPlayer->rcExtraAmmo[iAmmo]++;
+				RcDbgTrace( "[rc8] ammo box hidden glock magazine ammoIdx=%d count=%d\n",
+					iAmmo, pPlayer->rcExtraAmmo[iAmmo] );
+				EMIT_SOUND( ENT( pev ), CHAN_ITEM, "weapons/item_get.wav", 1, ATTN_NORM );
+				return TRUE;
+			}
 		}
 		return FALSE;
 	}

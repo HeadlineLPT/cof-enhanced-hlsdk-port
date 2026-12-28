@@ -55,7 +55,7 @@ static void RcnhTestAmmoOnly_f( void )
 	const int iBeforeExtra = iAmmo >= 0 ? pPlayer->rcExtraAmmo[iAmmo] : -1;
 
 	if ( iAmmo >= 0 )
-		pPlayer->m_rgAmmo[iAmmo] = 1000;
+		pPlayer->m_rgAmmo[iAmmo] = 150;	// single-player Glock carry cap
 
 	pPlayer->GiveNamedItem( "ammo_glock", false, true );
 
@@ -429,6 +429,71 @@ static void RcnhTestSaveStateReport_f( void )
 		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1 );
 }
 
+static void RcnhTestDualWieldGlocks_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	int iFirst = 0, iSecond = 0;
+
+	for ( int i = 1; i <= pPlayer->RcInventoryActiveSlots(); i++ )
+	{
+		if ( pPlayer->IsSlotFree( pPlayer->RcInventorySlot( i ) ) )
+			continue;
+
+		const char *pszClass = pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( i ) ) );
+		if ( pszClass && !strcmp( pszClass, "weapon_glock" ) )
+		{
+			if ( !iFirst )
+				iFirst = i;
+			else if ( !iSecond )
+				iSecond = i;
+		}
+	}
+
+	if ( iFirst && iSecond )
+	{
+		pPlayer->DualWield( iFirst, iSecond );
+		RcDbgTrace( "[rcenh_test] dualwield_glocks slots=%d,%d\n", iFirst, iSecond );
+	}
+	else
+	{
+		RcDbgTrace( "[rcenh_test] dualwield_glocks missing slots first=%d second=%d\n", iFirst, iSecond );
+	}
+}
+
+static void RcnhTestMapAmmoGlock_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const int iAmmo = CBasePlayer::GetAmmoIndex( "glock" );
+	if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS )
+		return;
+
+	// Put the visible reserve at its single-player carry cap, then exercise every real
+	// ammo_glock entity in the loaded map through its own CGlockAmmo::AddAmmo.
+	pPlayer->m_rgAmmo[iAmmo] = 150;
+	const int iBefore = pPlayer->rcExtraAmmo[iAmmo];
+	int iBoxes = 0;
+	int iAccepted = 0;
+
+	for ( CBaseEntity *pEntity = UTIL_FindEntityByClassname( NULL, "ammo_glock" );
+		pEntity;
+		pEntity = UTIL_FindEntityByClassname( pEntity, "ammo_glock" ) )
+	{
+		iBoxes++;
+		if ( ( (CBasePlayerAmmo *)pEntity )->AddAmmo( pPlayer ) )
+			iAccepted++;
+	}
+
+	RcDbgTrace( "[rcenh_test] map_ammo_glock map='%s' boxes=%d accepted=%d extraBefore=%d extraAfter=%d reserve=%d\n",
+		STRING( gpGlobals->mapname ), iBoxes, iAccepted, iBefore, pPlayer->rcExtraAmmo[iAmmo],
+		pPlayer->m_rgAmmo[iAmmo] );
+}
+
 void RcnhRegisterServerTests( void )
 {
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_pickup", RcnhTestHiddenPickup_f );
@@ -448,6 +513,8 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_tape_save_ui", RcnhTestTapeSaveUi_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_tape_load_ui", RcnhTestTapeLoadUi_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_save_state_report", RcnhTestSaveStateReport_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dualwield_glocks", RcnhTestDualWieldGlocks_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
 }
 
 #endif

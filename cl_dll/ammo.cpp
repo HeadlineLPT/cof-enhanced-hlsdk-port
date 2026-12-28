@@ -982,6 +982,41 @@ int CHudAmmo::GetMags( int iId )
 	return 0;
 }
 
+static int GetDualSpareMags( int iId )
+{
+	// The regular WpnInfo path is driven by each single weapon's attack /
+	// deploy code. A dual-wield instance shares reserve ammo but does not
+	// send WpnInfo for either hand, leaving its stored magazine count at 0.
+	// Derive the two counts from the shared reserve and the same divisor the
+	// single weapon would send (iMaxClip).
+	int iDivisor = 0;
+
+	switch ( iId )
+	{
+	case 3:  iDivisor = 15; break; // Glock
+	case 7:  iDivisor = 8;  break; // P345
+	case 14: iDivisor = 30; break; // TMP
+	case 19: iDivisor = 18; break; // VP70
+	case 20: iDivisor = 13; break; // Browning
+	case 21: iDivisor = 5;  break; // Revolver
+	}
+
+	WEAPON *pWeapon = gWR.GetWeapon( iId );
+
+	if ( pWeapon && pWeapon->iAmmoType >= 0 )
+	{
+		// The single revolver HUD shows its raw reserve rounds, not
+		// full-cylinder counts; keep the dual HUD consistent with it.
+		if ( iId == 21 )
+			return gWR.CountAmmo( pWeapon->iAmmoType );
+
+		if ( iDivisor > 0 )
+			return gWR.CountAmmo( pWeapon->iAmmoType ) / iDivisor;
+	}
+
+	return -1;
+}
+
 void CHudAmmo::SetMags( int iId, int iDivisor, int iAmount )
 {
 	WEAPON *pWeapon = gWR.GetWeapon( iId );
@@ -1201,6 +1236,11 @@ int CHudAmmo::Draw(float flTime)
 		bool bLeftSingle = false;
 		bool bRightSingle = false;
 		int iCylinderBullet = ( m_prcRevolverCylinder->bottom - m_prcRevolverCylinder->top ) / 6;
+		int iDualMags1 = GetDualSpareMags( g_iDualWeapon1 );
+		int iDualMags2 = GetDualSpareMags( g_iDualWeapon2 );
+
+		if ( iDualMags1 < 0 ) iDualMags1 = GetMags( g_iDualWeapon1 );
+		if ( iDualMags2 < 0 ) iDualMags2 = GetMags( g_iDualWeapon2 );
 
 		if ( ( g_iDualWeapon2 == 3 || g_iDualWeapon2 == 19 || g_iDualWeapon2 == 7 || g_iDualWeapon2 == 21 || g_iDualWeapon2 == 13 )
 			&& g_iDualWeapon1 != 3 && g_iDualWeapon1 != 7 && g_iDualWeapon1 != 21 && g_iDualWeapon1 != 13 )
@@ -1308,7 +1348,7 @@ int CHudAmmo::Draw(float flTime)
 				break;
 			}
 
-			if ( GetMags( g_iDualWeapon1 ) )
+			if ( iDualMags1 )
 			{
 				int xCross = xLeft + iWidth * 1.1;
 				int xNumber = xLeft + iWidth * 1.0;
@@ -1330,7 +1370,7 @@ int CHudAmmo::Draw(float flTime)
 
 				SPR_Set( gHUD.GetSprite( m_HUD_mag_cross ), 255, 255, 255 );
 				SPR_DrawHoles( 0, xCross, yIcon, &gHUD.GetSpriteRect( m_HUD_mag_cross ) );
-				gHUD.DrawHudNumber( xNumber, yIcon, DHN_3DIGITS | DHN_DRAWZERO, GetMags( g_iDualWeapon1 ), r, g, b );
+				gHUD.DrawHudNumber( xNumber, yIcon, DHN_3DIGITS | DHN_DRAWZERO, iDualMags1, r, g, b );
 			}
 
 			switch ( g_iDualWeapon2 )
@@ -1375,14 +1415,14 @@ int CHudAmmo::Draw(float flTime)
 				break;
 			}
 
-			if ( GetMags( g_iDualWeapon2 ) )
+			if ( iDualMags2 )
 			{
 				UnpackRGB(r,g,b, gHUD.m_iHUDColor);
 				ScaleColors(r, g, b, a );
 
 				SPR_Set( gHUD.GetSprite( m_HUD_mag_cross ), 255, 255, 255 );
 				SPR_DrawHoles( 0, xRight + ( bLeftSingle ? iWidth : iWidth * 2 ), yIcon, &gHUD.GetSpriteRect( m_HUD_mag_cross ) );
-				gHUD.DrawHudNumber( bLeftSingle ? xRight + iWidth : (int)( xRight + iWidth * 1.1 ), yIcon, DHN_3DIGITS | DHN_DRAWZERO, GetMags( g_iDualWeapon2 ), r, g, b );
+				gHUD.DrawHudNumber( bLeftSingle ? xRight + iWidth : (int)( xRight + iWidth * 1.1 ), yIcon, DHN_3DIGITS | DHN_DRAWZERO, iDualMags2, r, g, b );
 			}
 		}
 	}

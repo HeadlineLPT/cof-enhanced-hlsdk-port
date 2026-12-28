@@ -1208,6 +1208,12 @@ void DLLEXPORT CL_CreateMove ( float frametime, struct usercmd_s *cmd, int activ
 	//
 	cmd->buttons = CL_ButtonBits( 1 );
 
+	// A visible CoF panel/overlay owns the mouse cursor. Its VGUI click still
+	// lets the engine set in_attack, so strip weapon-attack buttons from the
+	// usercmd while the client panel cursor is active.
+	if( g_iVisibleMouse )
+		cmd->buttons &= ~( IN_ATTACK | IN_ATTACK2 | IN_CANCEL );
+
 	// If they're in a modal dialog, ignore the attack button.
 	if(GetClientVoiceMgr()->IsInSquelchMode())
 		cmd->buttons &= ~IN_ATTACK;
