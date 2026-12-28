@@ -49,7 +49,14 @@ CNoteDocument::CNoteDocument( int iTrans, int iRemoveMe, int x, int y, int wide,
 	pPanel->setBgColor( 0, 0, 0, 128 );
 	pPanel->setVisible( true );
 
-	m_pPanel = new CTransparentPanel( 0, iXPos, iYPos, 640, 480 );
+	const int iNotePanelWide = 640;
+	const int iNotePanelTall = 480;
+	const int iCloseSize = 20;
+	const int iCloseMargin = 8;
+	const int iCloseX = iNotePanelWide - iCloseSize - iCloseMargin;
+	const int iCloseY = iCloseMargin;
+
+	m_pPanel = new CTransparentPanel( 0, iXPos, iYPos, iNotePanelWide, iNotePanelTall );
 	m_pPanel->setParent( this );
 	m_pPanel->setPaintBorderEnabled( false );
 	m_pPanel->setBgColor( Color( 0, 0, 0, 255 ) );
@@ -58,15 +65,15 @@ CNoteDocument::CNoteDocument( int iTrans, int iRemoveMe, int x, int y, int wide,
 	m_pImageLabel->setVisible( true );
 	m_pImageLabel->setParent( m_pPanel );
 
-	// The note panel is centred, so its old 0,0 close button sat near the
-	// middle of the screen. Keep the close control in the upper-left corner
-	// of the full-screen note layer instead.
-	m_pCancelLabel = new CImageLabel( "notecancel", 8, 8 );
+	// Anchor the close control to the note document panel's upper-right
+	// corner. Expressing it in panel-local coordinates follows the panel's
+	// VGUI scale and resolution instead of tying it to a screen corner.
+	m_pCancelLabel = new CImageLabel( "notecancel", iCloseX, iCloseY );
 	m_pCancelLabel->setVisible( true );
-	m_pCancelLabel->setParent( this );
+	m_pCancelLabel->setParent( m_pPanel );
 
-	m_pCloseButton = new CommandButton( "", 8, 8, 20, 20, true, true );
-	m_pCloseButton->setParent( this );
+	m_pCloseButton = new CommandButton( "", iCloseX, iCloseY, iCloseSize, iCloseSize, true, true );
+	m_pCloseButton->setParent( m_pPanel );
 	m_pCloseButton->addActionSignal( new CNoteDocumentHandler_Command( this, 3 ) );
 
 	pButton = new CommandButton( "", 38, 411, 33, 33, true, true );
