@@ -53,7 +53,7 @@ CNoteDocument::CNoteDocument( int iTrans, int iRemoveMe, int x, int y, int wide,
 	const int iNotePanelTall = 480;
 	const int iCloseSize = 20;
 	const int iCloseMargin = 8;
-	const int iCloseX = iNotePanelWide - iCloseSize - iCloseMargin;
+	const int iCloseX = iCloseMargin;
 	const int iCloseY = iCloseMargin;
 
 	m_pPanel = new CTransparentPanel( 0, iXPos, iYPos, iNotePanelWide, iNotePanelTall );
