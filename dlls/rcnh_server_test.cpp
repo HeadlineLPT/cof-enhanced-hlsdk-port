@@ -495,6 +495,25 @@ static void RcnhTestMapAmmoGlock_f( void )
 		pPlayer->m_rgAmmo[iAmmo] );
 }
 
+static void RcnhTestComputer_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	CBaseEntity *pComputer = UTIL_FindEntityByClassname( NULL, "cof_computer" );
+	if ( !pComputer )
+	{
+		RcDbgTrace( "[rcenh_test] computer missing class=cof_computer\n" );
+		return;
+	}
+
+	pComputer->Use( pPlayer, pPlayer, USE_ON, 0 );
+	RcDbgTrace( "[rcenh_test] computer_use class=cof_computer target='%s' map='%s'\n",
+		pComputer->pev->targetname ? STRING( pComputer->pev->targetname ) : "",
+		STRING( gpGlobals->mapname ) );
+}
+
 static void RcnhTestGive_f( void )
 {
 	CBasePlayer *pPlayer = RcnhTestPlayer();
@@ -597,6 +616,7 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_save_state_report", RcnhTestSaveStateReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_dualwield_glocks", RcnhTestDualWieldGlocks_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_computer", RcnhTestComputer_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_give", RcnhTestGive_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor", RcnhTestDoctorSetup_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor_report", RcnhTestDoctorReport_f );

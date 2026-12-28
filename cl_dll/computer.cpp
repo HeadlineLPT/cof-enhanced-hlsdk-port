@@ -191,6 +191,8 @@ void CComputer::Initialize()
 	setVisible( false );
 	m_iLoggedOn = 0;
 	m_flNextKeyTime = gEngfuncs.GetClientTime();
+	m_iUserLength = 0;
+	m_iPasswordLength = 0;
 }
 
 int CComputer::KeyInput( int down, int keynum, const char *pszCurrentBinding )
@@ -309,6 +311,14 @@ void CComputer::setVisible( bool state )
 	}
 
 	Panel::setVisible( state );
+
+	// The login form used to require a mouse click in the user-name field
+	// before text input worked, so the first USE appeared non-interactive.
+	// Focus the first field whenever the monitor opens for login.  Closing
+	// and reusing worked only because the field kept its focus from the
+	// previous visit.
+	if ( state && !m_iLoggedOn )
+		m_pUser->requestFocus();
 }
 
 void CComputer::solve()
