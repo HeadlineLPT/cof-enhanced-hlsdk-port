@@ -45,12 +45,18 @@ CUserDocument::CUserDocument( int iTrans, int iRemoveMe, int x, int y, int wide,
 	m_pDocument->setPos( iXPos, iYPos );
 	m_pDocument->setVisible( true );
 
-	m_pCancelLabel = new CImageLabel( "notecancel", iXPos - 5, iYPos - 5 );
-	m_pCancelLabel->setVisible( true );
-	m_pCancelLabel->setParent( this );
+	const int iCloseSize = 20;
+	const int iCloseMargin = 8;
 
-	m_pCloseButton = new CommandButton( "", iXPos, iYPos, 20, 20, true, true );
-	m_pCloseButton->setParent( this );
+	// Anchor the close control to the document panel, like the regular note
+	// overlay.  Screen-space coordinates here put the X over the middle of
+	// the page when the document is scaled.
+	m_pCancelLabel = new CImageLabel( "notecancel", iCloseMargin, iCloseMargin );
+	m_pCancelLabel->setVisible( true );
+	m_pCancelLabel->setParent( m_pDocument );
+
+	m_pCloseButton = new CommandButton( "", iCloseMargin, iCloseMargin, iCloseSize, iCloseSize, true, true );
+	m_pCloseButton->setParent( m_pDocument );
 	m_pCloseButton->addActionSignal( new CUserDocumentHandler_Command( this, 1 ) );
 
 	CSchemeManager *pSchemes = gViewPort->GetSchemeManager();

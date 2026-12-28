@@ -514,6 +514,42 @@ static void RcnhTestComputer_f( void )
 		STRING( gpGlobals->mapname ) );
 }
 
+static void RcnhTestUserDoc_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	CBaseEntity *pNote = UTIL_FindEntityByClassname( NULL, "cof_passwordnote" );
+	if ( !pNote )
+	{
+		RcDbgTrace( "[rcenh_test] userdoc missing class=cof_passwordnote\n" );
+		return;
+	}
+
+	pNote->Use( pPlayer, pPlayer, USE_ON, 0 );
+	RcDbgTrace( "[rcenh_test] userdoc_use class=cof_passwordnote map='%s'\n",
+		STRING( gpGlobals->mapname ) );
+}
+
+static void RcnhTestClothes_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	CBaseEntity *pMenu = UTIL_FindEntityByClassname( NULL, "cof_clothesmenu" );
+	if ( !pMenu )
+	{
+		RcDbgTrace( "[rcenh_test] clothes missing class=cof_clothesmenu\n" );
+		return;
+	}
+
+	pMenu->Use( pPlayer, pPlayer, USE_ON, 0 );
+	RcDbgTrace( "[rcenh_test] clothes_use class=cof_clothesmenu map='%s'\n",
+		STRING( gpGlobals->mapname ) );
+}
+
 static void RcnhTestGive_f( void )
 {
 	CBasePlayer *pPlayer = RcnhTestPlayer();
@@ -617,6 +653,8 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_dualwield_glocks", RcnhTestDualWieldGlocks_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_computer", RcnhTestComputer_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_userdoc", RcnhTestUserDoc_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_clothes", RcnhTestClothes_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_give", RcnhTestGive_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor", RcnhTestDoctorSetup_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor_report", RcnhTestDoctorReport_f );

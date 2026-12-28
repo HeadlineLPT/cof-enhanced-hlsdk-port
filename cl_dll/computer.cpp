@@ -49,6 +49,10 @@ public:
 		if( code != MOUSE_LEFT || m_pPanel->m_iLoggedOn )
 			return;
 
+		// Reassert focus on release too.  The host's physical mouse path can
+		// move focus away between press and release; releasing inside the field
+		// should always leave it ready for typing.
+		m_pField->requestFocus();
 		ComputerEnableTextInput( true );
 	}
 	virtual void mouseWheeled( int, Panel * ) {}
