@@ -15,22 +15,61 @@ extern bool g_bFaceLoaded;
 
 void UseCustomHoodie();
 
+// Enhanced scales every VGUI quad by render_height / 1080 (or by
+// cof_ui_scale) after the client has built its panels.  Lay this screen-sized
+// menu out in the corresponding pre-scale space so its rows fit the display
+// and so the whole menu is one anchored surface instead of one per button.
+static float ClothesMenuUIScale( void )
+{
+	cvar_t *pScale = gEngfuncs.pfnGetCvarPointer( "cof_ui_scale" );
+	if( !pScale )
+		return 1.0f;
+
+	float flScale = pScale->value == 0.0f ? (float)ScreenHeight / 1080.0f : pScale->value * 0.01f;
+	cvar_t *pUser = gEngfuncs.pfnGetCvarPointer( "cof_ui_scale_user" );
+	if( pUser )
+	{
+		float flUser = pUser->value;
+		if( flUser < 1.0f )
+			flUser = 1.0f;
+		if( flUser > 2.0f )
+			flUser = 2.0f;
+		flScale *= flUser;
+	}
+
+	if( flScale < 1.0f )
+		flScale = 1.0f;
+	if( flScale > 4.0f )
+		flScale = 4.0f;
+	return flScale;
+}
+
 CClothesMenu::CClothesMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 {
 	ColorButton *pButton;
 	int y;
 	int i;
-	int tall = ScreenHeight / 12;
-	int wide = ScreenWidth / 2;
+	const float flUIScale = ClothesMenuUIScale();
+	const int iMenuWidth = (int)( ScreenWidth / flUIScale + 0.5f );
+	const int iMenuHeight = (int)( ScreenHeight / flUIScale + 0.5f );
+	int tall = iMenuHeight / 12;
+	int wide = iMenuWidth / 2;
 
 	CSchemeManager *pSchemes = gViewPort->GetSchemeManager();
+	// "credits" is the HUD's transient message role in Enhanced, so the
+	// engine moves any short run of it in the message band to the pickup text
+	// target.  The item list is persistent menu text; use the equally sized
+	// regular menu font role instead.
+	SchemeHandle_t hMenuScheme = pSchemes->getSchemeHandle( "inventory" );
 
-	for ( i = 0, y = 0; i <= 12; i++, y += tall )
+	setSize( iMenuWidth, iMenuHeight );
+
+	for ( i = 0, y = 0; i < 12; i++, y += tall )
 	{
-		m_pClothesButton[i] = new ColorButton( "", ScreenWidth / 2, y, wide, tall, false, false );
+		m_pClothesButton[i] = new ColorButton( "", iMenuWidth / 2, y, wide, tall, false, false );
 		m_pClothesButton[i]->setParent( this );
 		m_pClothesButton[i]->addActionSignal( new CClothesMenuHandler_Command( this, i + 1 ) );
-		m_pClothesButton[i]->setFont( pSchemes->getFont( pSchemes->getSchemeHandle( "credits" ) ) );
+		m_pClothesButton[i]->setFont( pSchemes->getFont( hMenuScheme ) );
 		m_pClothesButton[i]->setUnArmedBorderColor( 255, 255, 255, 200 );
 		m_pClothesButton[i]->setUnArmedColor( 255, 255, 255, 0 );
 		m_pClothesButton[i]->setArmedBorderColor( 255, 255, 255, 150 );
@@ -39,10 +78,10 @@ CClothesMenu::CClothesMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 		m_pClothesButton[i]->setFgColor( 255, 255, 255, 128 );
 	}
 
-	pButton = new ColorButton( "Close", 0, ScreenHeight - tall, wide / 2, tall, false, false );
+	pButton = new ColorButton( "Close", 0, iMenuHeight - tall, wide / 2, tall, false, false );
 	pButton->setParent( this );
-	pButton->addActionSignal( new CClothesMenuHandler_Command( this, 50 ) );
-	pButton->setFont( pSchemes->getFont( pSchemes->getSchemeHandle( "credits" ) ) );
+	pButton->addActionSignal( new CClothesMenuHandler_Command( this, 13 ) );
+	pButton->setFont( pSchemes->getFont( hMenuScheme ) );
 	pButton->setUnArmedBorderColor( 255, 255, 255, 200 );
 	pButton->setUnArmedColor( 255, 255, 255, 0 );
 	pButton->setArmedBorderColor( 255, 255, 255, 150 );
@@ -50,10 +89,10 @@ CClothesMenu::CClothesMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 	pButton->setBgColor( 0, 0, 0, 128 );
 	pButton->setFgColor( 255, 255, 255, 128 );
 
-	pButton = new ColorButton( "Reset", wide / 2, ScreenHeight - tall, wide / 2, tall, false, false );
+	pButton = new ColorButton( "Reset", wide / 2, iMenuHeight - tall, wide / 2, tall, false, false );
 	pButton->setParent( this );
 	pButton->addActionSignal( new CClothesMenuHandler_Command( this, 66 ) );
-	pButton->setFont( pSchemes->getFont( pSchemes->getSchemeHandle( "credits" ) ) );
+	pButton->setFont( pSchemes->getFont( hMenuScheme ) );
 	pButton->setUnArmedBorderColor( 255, 255, 255, 200 );
 	pButton->setUnArmedColor( 255, 255, 255, 0 );
 	pButton->setArmedBorderColor( 255, 255, 255, 150 );
@@ -68,7 +107,7 @@ CClothesMenu::CClothesMenu() : Panel( 0, 0, ScreenWidth, ScreenHeight )
 
 void CClothesMenu::ActionSignal( int cmd )
 {
-	if ( cmd != 50 && gEngfuncs.GetClientTime() < m_flNextClick )
+	if ( cmd != 13 && cmd != 50 && gEngfuncs.GetClientTime() < m_flNextClick )
 		return;
 
 	switch ( cmd )
@@ -203,6 +242,7 @@ void CClothesMenu::ActionSignal( int cmd )
 			m_flNextClick = gEngfuncs.GetClientTime() + 0.5;
 		}
 		break;
+	case 13:
 	case 50:
 		setVisible( false );
 		gViewPort->UpdateCursorState();
