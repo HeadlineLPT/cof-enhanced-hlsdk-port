@@ -724,12 +724,13 @@ static void RcnhTestInventoryReport_f( void )
 	const int iFlare = CBasePlayer::GetAmmoIndex( "flares" );
 	CBasePlayerWeapon *pGlock = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
 
-	RcDbgTrace( "[rcenh_test] inventory_report occupied=%d/%d glockCount=%d glockClip=%d glockReserve=%d glockHidden=%d p345Reserve=%d syringe=%d/%d flare=%d/%d active='%s'\n",
+	RcDbgTrace( "[rcenh_test] inventory_report occupied=%d/%d glockCount=%d glockClip=%d glockReserve=%d glockHidden=%d p345Reserve=%d syringe=%d/%d syringeDisplay=%d flare=%d/%d active='%s'\n",
 		iOccupied, pPlayer->RcInventoryActiveSlots(),
 		pPlayer->RcInventoryClassCount( "weapon_glock" ), pGlock ? pGlock->m_iClip : -1,
 		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1, iGlock >= 0 ? pPlayer->rcExtraAmmo[iGlock] : -1,
 		iP345 >= 0 ? pPlayer->m_rgAmmo[iP345] : -1,
 		iSyringe >= 0 ? pPlayer->m_rgAmmo[iSyringe] : -1, iSyringe >= 0 ? pPlayer->rcExtraAmmo[iSyringe] : -1,
+		iSyringe >= 0 ? pPlayer->RcAmmoDisplayAmount( iSyringe, -1 ) : -1,
 		iFlare >= 0 ? pPlayer->m_rgAmmo[iFlare] : -1, iFlare >= 0 ? pPlayer->rcExtraAmmo[iFlare] : -1,
 		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
 }
@@ -797,6 +798,90 @@ static void RcnhTestPickupDropped_f( void )
 	RcDbgTrace( "[rcenh_test] pickup_dropped after item=%p removed=%d\n", s_pRcnhDropped,
 		s_pRcnhDropped->pev == NULL || s_pRcnhDropped->pev->solid == SOLID_NOT );
 	s_pRcnhDropped = NULL;
+	RcnhTestInventoryReport_f();
+}
+
+static void RcnhTestSyringeSetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	const int iVisible = atoi( g_engfuncs.pfnCmd_Argv( 1 ) );
+	const int iHidden = atoi( g_engfuncs.pfnCmd_Argv( 2 ) );
+	const int iAmmo = CBasePlayer::GetAmmoIndex( "syringe" );
+	if ( !pPlayer || iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS || iVisible < 0 || iHidden < 0 )
+		return;
+
+	// Remove prior dropped world syringes so matrix cases cannot reuse them.
+	for ( CBaseEntity *pEntity = UTIL_FindEntityByClassname( NULL, "weapon_syringe" ); pEntity; )
+	{
+		CBaseEntity *pNext = UTIL_FindEntityByClassname( pEntity, "weapon_syringe" );
+		if ( pEntity->pev->armorvalue == 666 && ( (CBasePlayerItem *)pEntity )->m_pPlayer == NULL )
+			UTIL_Remove( pEntity );
+		pEntity = pNext;
+	}
+	s_pRcnhDropped = NULL;
+
+	// Remove all carried syringe instances and their inventory slots.
+	for ( int iGuard = 0; iGuard < 8; iGuard++ )
+	{
+		CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_syringe" );
+		if ( !pWeapon )
+			break;
+		const int iSlot = RcnhTestSlotForClass( pPlayer, "weapon_syringe" );
+		if ( iSlot )
+			pPlayer->ClearOutSlot( iSlot, 0 );
+		pWeapon->DestroyItem();
+	}
+
+	CBasePlayerWeapon *pWeapon = NULL;
+	if ( iVisible + iHidden > 0 )
+	{
+		pPlayer->GiveNamedItem( "weapon_syringe", false, true );
+		pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_syringe" );
+		if ( pWeapon )
+		{
+			pPlayer->SwitchWeapon( pWeapon );
+			pWeapon->old_m_iAmmo = -1;
+		}
+	}
+
+	pPlayer->m_rgAmmo[iAmmo] = iVisible;
+	pPlayer->rcExtraAmmo[iAmmo] = iHidden;
+	pPlayer->TabulateAmmo();
+	RcDbgTrace( "[rcenh_test] syringe_setup visible=%d hidden=%d total=%d weapon=%d\n",
+		iVisible, iHidden, iVisible + iHidden, pWeapon != NULL );
+}
+
+static void RcnhTestPickupSyringeOne_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	CBasePlayerItem *pItem = NULL;
+	for ( CBaseEntity *pEntity = UTIL_FindEntityByClassname( NULL, "weapon_syringe" ); pEntity;
+		pEntity = UTIL_FindEntityByClassname( pEntity, "weapon_syringe" ) )
+	{
+		CBasePlayerItem *pCandidate = (CBasePlayerItem *)pEntity;
+		if ( pCandidate->m_pPlayer == NULL && pEntity->pev->armorvalue == 666 )
+		{
+			pItem = pCandidate;
+			break;
+		}
+	}
+
+	if ( !pItem )
+	{
+		RcDbgTrace( "[rcenh_test] pickup_syringe_one no dropped pickup\n" );
+		RcnhTestInventoryReport_f();
+		return;
+	}
+
+	RcDbgTrace( "[rcenh_test] pickup_syringe_one before item=%p\n", pItem );
+	pPlayer->pev->button |= IN_USE;
+	pPlayer->m_afButtonPressed |= IN_USE;
+	pItem->DefaultTouch( pPlayer );
+	pPlayer->pev->button &= ~IN_USE;
+	pPlayer->m_afButtonPressed &= ~IN_USE;
 	RcnhTestInventoryReport_f();
 }
 
@@ -1096,6 +1181,8 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_inventory_report", RcnhTestInventoryReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_drop", RcnhTestDrop_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_pickup_dropped", RcnhTestPickupDropped_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_syringe_setup", RcnhTestSyringeSetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_pickup_syringe_one", RcnhTestPickupSyringeOne_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_use_once", RcnhTestUseOnce_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_computer", RcnhTestComputer_f );

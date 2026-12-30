@@ -10325,24 +10325,41 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 					{
 					if ( FClassnameIs( pWeapon->edict(), "weapon_syringe" ) )
 					{
-						m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ]--;
+						const int iSyringeAmmo = GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType;
+						int &iVisibleSyringes = m_rgAmmo[iSyringeAmmo];
+						int &iHiddenSyringes = rcExtraAmmo[iSyringeAmmo];
 
-						if ( m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] < 0 )
-							m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] = 0;
+						// A carried weapon may still have hidden syringes after
+						// its visible count reaches zero. Promote one so this
+						// drop removes one carried syringe and does not destroy
+						// a weapon that still owns hidden stock.
+						if ( iVisibleSyringes <= 0 && iHiddenSyringes > 0 )
+							RcAmmoPullHidden( iSyringeAmmo );
 
-						RcDbgTrace( "[rc7] drop syringe weapon=%p slot=%d ammo=%d classCount=%d activeitem=%d\n", pWeapon, pWeapon->slotnumber, m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ], RcInventoryClassCount( STRING( pWeapon->pev->classname ) ), activeitem );
+						if ( iVisibleSyringes > 0 )
+							iVisibleSyringes--;
+
+						// Never strand hidden syringes behind a destroyed
+						// carried weapon.
+						if ( iVisibleSyringes <= 0 && iHiddenSyringes > 0 )
+							RcAmmoPullHidden( iSyringeAmmo );
+
+						RcDbgTrace( "[rc7] drop syringe weapon=%p slot=%d visible=%d hidden=%d total=%d classCount=%d activeitem=%d\n",
+							pWeapon, pWeapon->slotnumber, iVisibleSyringes, iHiddenSyringes,
+							RcAmmoDisplayAmount( iSyringeAmmo, pWeapon->iMaxClip() ),
+							RcInventoryClassCount( STRING( pWeapon->pev->classname ) ), activeitem );
 						if ( gmsgWpnInfo )
 						{
 							MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
 								WRITE_BYTE( pWeapon->m_iId );
 								WRITE_BYTE( pWeapon->iMaxClip() );
-								WRITE_SHORT( RcAmmoDisplayAmount( GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() ) );
+								WRITE_SHORT( RcAmmoDisplayAmount( iSyringeAmmo, pWeapon->iMaxClip() ) );
 							MESSAGE_END();
 
-							pWeapon->old_m_iAmmo = RcAmmoDisplayAmount( GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() );
+							pWeapon->old_m_iAmmo = RcAmmoDisplayAmount( iSyringeAmmo, pWeapon->iMaxClip() );
 						}
 
-						if ( m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] < 1 )
+						if ( iVisibleSyringes < 1 && iHiddenSyringes < 1 )
 						{
 							GetClassPtr( (CSyringe *)pWeapon->pev )->DestroyItem();
 
@@ -10385,6 +10402,9 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 
 						if ( pEntity )
 						{
+							// Every dropped syringe is exactly one pickup.
+							pEntity->pev->frags = 0;
+							GetClassPtr( (CSyringe *)pEntity->pev )->m_iDefaultAmmo = 1;
 							DROP_TO_FLOOR( ENT( pEntity->pev ) );
 
 							pEntity->pev->armorvalue = 666;

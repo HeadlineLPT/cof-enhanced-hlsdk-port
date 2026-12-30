@@ -1587,7 +1587,11 @@ BOOL CBasePlayerWeapon :: AddPrimaryAmmo( int iCount, char *szName, int iMaxClip
 	if ( pev->armorvalue == 666 && !m_pPlayer->HasPlayerItem( this ) )
 	{
 		pev->armorvalue = 0;
-		return TRUE;
+		// A dropped clip weapon already carries its rounds in m_iClip. A
+		// dropped no-clip consumable has no clip payload, so its one default
+		// charge must still go through GiveAmmo on the first re-pick.
+		if ( iMaxClip >= 1 )
+			return TRUE;
 	}
 
 	if (iMaxClip < 1)
