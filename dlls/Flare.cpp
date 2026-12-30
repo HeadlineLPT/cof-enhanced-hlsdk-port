@@ -559,10 +559,10 @@ void CFlare::ItemPostFrame( void )
 		MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, m_pPlayer->pev );
 			WRITE_BYTE( m_iId );
 			WRITE_BYTE( iMaxClip() );
-			WRITE_SHORT( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] );
+			WRITE_SHORT( m_pPlayer->RcAmmoDisplayAmount( m_iPrimaryAmmoType, iMaxClip() ) );
 		MESSAGE_END();
 
-		old_m_iAmmo = m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType];
+		old_m_iAmmo = m_pPlayer->RcAmmoDisplayAmount( m_iPrimaryAmmoType, iMaxClip() );
 
 		if ( !m_bNoRedeploy && !m_bThrowing )
 		{

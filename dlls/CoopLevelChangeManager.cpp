@@ -346,7 +346,7 @@ bool CCoopLevelChangeManager::GivePlayerVariables( CBasePlayer *pPlayer )
 			{
 				MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, pPlayer->pev );
 					WRITE_BYTE( i );
-					WRITE_SHORT( pPlayer->m_rgAmmo[i] );
+					WRITE_SHORT( pPlayer->RcAmmoDisplayAmount( i ) );
 				MESSAGE_END();
 			}
 
@@ -625,7 +625,7 @@ bool CCoopLevelChangeManager::GivePlayerVariables( CBasePlayer *pPlayer )
 		{
 			MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, pPlayer->pev );
 				WRITE_BYTE( i );
-				WRITE_SHORT( pPlayer->m_rgAmmo[i] );
+				WRITE_SHORT( pPlayer->RcAmmoDisplayAmount( i ) );
 			MESSAGE_END();
 		}
 	}

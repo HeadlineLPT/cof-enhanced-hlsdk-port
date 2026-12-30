@@ -302,6 +302,7 @@ public:
 	// item per count), indexed by ammo type index (m_rgAmmo / GetAmmoIndex).
 	int rcExtraAmmo[MAX_AMMO_SLOTS];
 	bool RcAmmoPullHidden( int iAmmo );
+	int RcAmmoDisplayAmount( int iAmmo, int iMaxClip = -2 ) const;
 	void RcCollapseLegacyDuplicates( void );
 	int transferredentity_message[51];
 	Vector transferredentity_origin[51];

@@ -2180,7 +2180,7 @@ void CBasePlayer::RemoveAllItems( BOOL removeSuit )
 
 		MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, pev );
 			WRITE_BYTE( i );
-			WRITE_SHORT( m_rgAmmo[i] );
+			WRITE_SHORT( RcAmmoDisplayAmount( i ) );
 		MESSAGE_END();
 	}
 
@@ -2197,7 +2197,7 @@ void CBasePlayer::RemoveAllItems( BOOL removeSuit )
 				MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
 					WRITE_BYTE( pItem->m_iId );
 					WRITE_BYTE( pItem->iMaxClip() );
-					WRITE_SHORT( m_rgAmmo[ ((CBasePlayerWeapon *)pItem)->m_iPrimaryAmmoType ] );
+					WRITE_SHORT( RcAmmoDisplayAmount( ((CBasePlayerWeapon *)pItem)->m_iPrimaryAmmoType, pItem->iMaxClip() ) );
 				MESSAGE_END();
 
 				pItem = pItem->m_pNext;
@@ -8803,7 +8803,7 @@ int CBasePlayer :: GiveAmmo( int iCount, char *szName, int iMax, bool bNoMessage
 
 	MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, pev );
 		WRITE_BYTE( i );
-		WRITE_SHORT( m_rgAmmo[i] );
+		WRITE_SHORT( RcAmmoDisplayAmount( i ) );
 	MESSAGE_END();
 
 	TabulateAmmo();
@@ -8823,7 +8823,7 @@ int CBasePlayer :: GiveAmmo( int iCount, char *szName, int iMax, bool bNoMessage
 					MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
 						WRITE_BYTE( pWeapon->m_iId );
 						WRITE_BYTE( pWeapon->iMaxClip() );
-						WRITE_SHORT( m_rgAmmo[ GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType ] );
+						WRITE_SHORT( RcAmmoDisplayAmount( GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() ) );
 					MESSAGE_END();
 				}
 			}
@@ -8939,17 +8939,20 @@ void CBasePlayer::SendAmmoUpdate(void)
 {
 	for (int i=0; i < MAX_AMMO_SLOTS;i++)
 	{
-		if (m_rgAmmo[i] != m_rgAmmoLast[i])
+		if ( m_rgAmmo[i] < 0 )
+			m_rgAmmo[i] = 0;
+
+		const int iDisplay = RcAmmoDisplayAmount( i );
+
+		if (iDisplay != m_rgAmmoLast[i])
 		{
-			m_rgAmmoLast[i] = m_rgAmmo[i];
+			m_rgAmmoLast[i] = iDisplay;
 
-			if ( m_rgAmmo[i] < 0 )
-				m_rgAmmo[i] = 0;
-
-			// send "Ammo" update message
+			// send "Ammo" update message; the client HUD gets the combined
+			// visible + hidden total, while the server keeps the visible cap.
 			MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, pev );
 				WRITE_BYTE( i );
-				WRITE_SHORT( m_rgAmmo[i] );
+				WRITE_SHORT( iDisplay );
 			MESSAGE_END();
 		}
 	}
@@ -10333,10 +10336,10 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 							MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
 								WRITE_BYTE( pWeapon->m_iId );
 								WRITE_BYTE( pWeapon->iMaxClip() );
-								WRITE_SHORT( m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] );
+								WRITE_SHORT( RcAmmoDisplayAmount( GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() ) );
 							MESSAGE_END();
 
-							pWeapon->old_m_iAmmo = m_rgAmmo[ GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType ];
+							pWeapon->old_m_iAmmo = RcAmmoDisplayAmount( GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() );
 						}
 
 						if ( m_rgAmmo[ GetClassPtr( (CSyringe *)pWeapon->pev )->m_iPrimaryAmmoType ] < 1 )
@@ -10412,10 +10415,10 @@ void CBasePlayer::DropPlayerItem ( char *pszItemName, int inventoryslot )
 								MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pev );
 									WRITE_BYTE( pWeapon->m_iId );
 									WRITE_BYTE( pWeapon->iMaxClip() );
-									WRITE_SHORT( m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ] );
+									WRITE_SHORT( RcAmmoDisplayAmount( GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() ) );
 								MESSAGE_END();
 
-								pWeapon->old_m_iAmmo = m_rgAmmo[ GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType ];
+								pWeapon->old_m_iAmmo = RcAmmoDisplayAmount( GetClassPtr( (CBasePlayerWeapon *)pWeapon->pev )->m_iPrimaryAmmoType, pWeapon->iMaxClip() );
 							}
 
 							if ( m_rgAmmo[ GetClassPtr( (CFlare *)pWeapon->pev )->m_iPrimaryAmmoType ] <= 0 )
@@ -11476,6 +11479,54 @@ int CBasePlayer::RcInventoryClassCount( const char *pszClass )
 // Same selection rules as SelectItem(classname), but for one concrete weapon
 // instance so two copies of the class can be deployed independently.
 // ReCoF Option A: hidden background magazines / extra consumables.
+// Display-only total used by the HUD messages. Hidden magazines count as
+// one full clip each; hidden consumables count as one item each. This never
+// changes the authoritative visible reserve or its carry cap.
+int CBasePlayer::RcAmmoDisplayAmount( int iAmmo, int iMaxClip ) const
+{
+	if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS )
+		return 0;
+
+	int iVisible = m_rgAmmo[iAmmo];
+	int iHidden = rcExtraAmmo[iAmmo];
+
+	if ( iVisible < 0 )
+		iVisible = 0;
+	if ( iHidden < 0 )
+		iHidden = 0;
+
+	int iMultiplier = 1;
+
+	if ( iMaxClip == -2 )
+	{
+		// AmmoX has no weapon context; find the owned weapon that uses this
+		// pool so a hidden magazine is displayed as its full round count.
+		for ( int i = 0; i < MAX_ITEM_TYPES && iMultiplier == 1; i++ )
+		{
+			for ( CBasePlayerItem *pItem = m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+			{
+				if ( !pItem->pszAmmo1() )
+					continue;
+
+				CBasePlayerWeapon *pWeapon = (CBasePlayerWeapon *)pItem;
+				if ( pWeapon->m_iPrimaryAmmoType != iAmmo )
+					continue;
+
+				int iClip = pWeapon->iMaxClip();
+				if ( iClip > 1 )
+					iMultiplier = iClip;
+				break;
+			}
+		}
+	}
+	else if ( iMaxClip > 1 )
+	{
+		iMultiplier = iMaxClip;
+	}
+
+	return iVisible + iHidden * iMultiplier;
+}
+
 // Move ONE hidden extra consumable item into the visible count when the
 // visible count has just been used up (syringe / flare use sites call this).
 // Clip weapons consume rcExtraAmmo in the generic reload completion instead.

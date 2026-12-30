@@ -550,6 +550,90 @@ static void RcnhTestClothes_f( void )
 		STRING( gpGlobals->mapname ) );
 }
 
+static void RcnhTestHiddenReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const int iGlock = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iSyringe = CBasePlayer::GetAmmoIndex( "syringe" );
+	const int iFlare = CBasePlayer::GetAmmoIndex( "flares" );
+
+	RcDbgTrace( "[rcenh_test] hidden_display glock=%d/%d->%d syringe=%d/%d->%d flare=%d/%d->%d\n",
+		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1, iGlock >= 0 ? pPlayer->rcExtraAmmo[iGlock] : -1,
+		iGlock >= 0 ? pPlayer->RcAmmoDisplayAmount( iGlock ) : -1,
+		iSyringe >= 0 ? pPlayer->m_rgAmmo[iSyringe] : -1, iSyringe >= 0 ? pPlayer->rcExtraAmmo[iSyringe] : -1,
+		iSyringe >= 0 ? pPlayer->RcAmmoDisplayAmount( iSyringe ) : -1,
+		iFlare >= 0 ? pPlayer->m_rgAmmo[iFlare] : -1, iFlare >= 0 ? pPlayer->rcExtraAmmo[iFlare] : -1,
+		iFlare >= 0 ? pPlayer->RcAmmoDisplayAmount( iFlare ) : -1 );
+}
+
+static void RcnhTestHiddenDisplaySetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const char *pszWhich = g_engfuncs.pfnCmd_Argv( 1 );
+	if ( !pszWhich || !*pszWhich )
+		pszWhich = "glock";
+
+	const char *s_Classes[] = { "weapon_glock", "weapon_syringe", "weapon_flare", NULL };
+	for ( int i = 0; s_Classes[i]; i++ )
+	{
+		if ( !RcnhTestFindWeapon( pPlayer, s_Classes[i] ) )
+			pPlayer->GiveNamedItem( s_Classes[i], false, true );
+	}
+
+	const int iGlock = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iSyringe = CBasePlayer::GetAmmoIndex( "syringe" );
+	const int iFlare = CBasePlayer::GetAmmoIndex( "flares" );
+
+	if ( iGlock >= 0 )
+	{
+		pPlayer->m_rgAmmo[iGlock] = 150;
+		pPlayer->rcExtraAmmo[iGlock] = 2;
+		pPlayer->m_rgAmmoLast[iGlock] = -1;
+	}
+	if ( iSyringe >= 0 )
+	{
+		pPlayer->m_rgAmmo[iSyringe] = 10;
+		pPlayer->rcExtraAmmo[iSyringe] = 2;
+		pPlayer->m_rgAmmoLast[iSyringe] = -1;
+	}
+	if ( iFlare >= 0 )
+	{
+		pPlayer->m_rgAmmo[iFlare] = 5;
+		pPlayer->rcExtraAmmo[iFlare] = 1;
+		pPlayer->m_rgAmmoLast[iFlare] = -1;
+	}
+
+	// Invalidate per-weapon reserve caches so the next UpdateClientData sends
+	// the display-only totals through the normal WpnInfo path.
+	for ( int i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		for ( CBasePlayerItem *pItem = pPlayer->m_rgpPlayerItems[i]; pItem; pItem = pItem->m_pNext )
+		{
+			if ( pItem->pszAmmo1() )
+				( (CBasePlayerWeapon *)pItem )->old_m_iAmmo = -1;
+		}
+	}
+
+	CBasePlayerWeapon *pWeapon = NULL;
+	if ( !strcmp( pszWhich, "syringe" ) )
+		pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_syringe" );
+	else if ( !strcmp( pszWhich, "flare" ) )
+		pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_flare" );
+	else
+		pWeapon = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
+
+	if ( pWeapon )
+		pPlayer->SwitchWeapon( pWeapon );
+
+	RcnhTestHiddenReport_f();
+}
+
 static void RcnhTestGive_f( void )
 {
 	CBasePlayer *pPlayer = RcnhTestPlayer();
@@ -655,6 +739,8 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_computer", RcnhTestComputer_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_userdoc", RcnhTestUserDoc_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_clothes", RcnhTestClothes_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_display_setup", RcnhTestHiddenDisplaySetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_hidden_display_report", RcnhTestHiddenReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_give", RcnhTestGive_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor", RcnhTestDoctorSetup_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_doctor_report", RcnhTestDoctorReport_f );

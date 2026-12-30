@@ -1741,10 +1741,10 @@ void ClientCommand( edict_t *pEntity )
 						MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pPlayer->pev );
 							WRITE_BYTE( pWeaponFlare->m_iId );
 							WRITE_BYTE( pWeaponFlare->iMaxClip() );
-							WRITE_SHORT( pPlayer->m_rgAmmo[pWeaponFlare->m_iPrimaryAmmoType] );
+							WRITE_SHORT( pPlayer->RcAmmoDisplayAmount( pWeaponFlare->m_iPrimaryAmmoType, pWeaponFlare->iMaxClip() ) );
 						MESSAGE_END();
 
-						pWeaponFlare->old_m_iAmmo = pPlayer->m_rgAmmo[pWeaponFlare->m_iPrimaryAmmoType];
+						pWeaponFlare->old_m_iAmmo = pPlayer->RcAmmoDisplayAmount( pWeaponFlare->m_iPrimaryAmmoType, pWeaponFlare->iMaxClip() );
 
 						pPlayer->m_iFlashlightFlags &= ~16;
 
@@ -1812,10 +1812,10 @@ void ClientCommand( edict_t *pEntity )
 						MESSAGE_BEGIN( MSG_ONE, gmsgWpnInfo, NULL, pPlayer->pev );
 							WRITE_BYTE( pWeaponFlare->m_iId );
 							WRITE_BYTE( pWeaponFlare->iMaxClip() );
-							WRITE_SHORT( pPlayer->m_rgAmmo[pWeaponFlare->m_iPrimaryAmmoType] );
+							WRITE_SHORT( pPlayer->RcAmmoDisplayAmount( pWeaponFlare->m_iPrimaryAmmoType, pWeaponFlare->iMaxClip() ) );
 						MESSAGE_END();
 
-						pWeaponFlare->old_m_iAmmo = pPlayer->m_rgAmmo[pWeaponFlare->m_iPrimaryAmmoType];
+						pWeaponFlare->old_m_iAmmo = pPlayer->RcAmmoDisplayAmount( pWeaponFlare->m_iPrimaryAmmoType, pWeaponFlare->iMaxClip() );
 
 						pWeaponFlare->m_bThrown = true;
 						pPlayer->m_iFlashlightFlags &= ~16;

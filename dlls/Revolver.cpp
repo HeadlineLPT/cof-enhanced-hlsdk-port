@@ -852,7 +852,7 @@ void CRevolver::ItemPostFrame( void )
 
 			MESSAGE_BEGIN( MSG_ONE, gmsgAmmoX, NULL, m_pPlayer->pev );
 				WRITE_BYTE( m_iPrimaryAmmoType );
-				WRITE_SHORT( Q_max( Q_min( m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType], 254 ), 0 ) );
+				WRITE_SHORT( m_pPlayer->RcAmmoDisplayAmount( m_iPrimaryAmmoType, iMaxClip() ) );
 			MESSAGE_END();
 		}
 	}
