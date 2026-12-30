@@ -731,6 +731,21 @@ void UnlockablesInit( void );
 void VGUI_CoopStatsInit( void );
 void VGUI_CustomDocInit( void );
 
+
+
+static void ToggleLabyrinthMap( void )
+{
+	cvar_t *pCvar = gEngfuncs.pfnGetCvarPointer( "rc_labyrinth_map" );
+	if ( !pCvar )
+		return;
+
+	// Update the value immediately so the HUD responds on the next frame; the
+	// queued cvar command also updates the engine's string/archive state.
+	const bool enabled = pCvar->value <= 0.5f;
+	pCvar->value = enabled ? 1.0f : 0.0f;
+	gEngfuncs.pfnClientCmd( enabled ? "rc_labyrinth_map 1" : "rc_labyrinth_map 0" );
+}
+
 // This is called every time the DLL is loaded
 void CHud :: Init( void )
 {
@@ -888,6 +903,8 @@ void CHud :: Init( void )
 
 	CVAR_CREATE( "dev_commentary", "0", FCVAR_ARCHIVE );
 	m_pZoomSpeed = gEngfuncs.pfnRegisterVariable( "cl_zoomspeed","100", 0 );
+	CVAR_CREATE( "rc_labyrinth_map", "1", FCVAR_ARCHIVE );
+	gEngfuncs.pfnAddCommand( "rc_labyrinth_map_toggle", ToggleLabyrinthMap );
 	CVAR_CREATE( "hud_classautokill", "1", FCVAR_ARCHIVE | FCVAR_USERINFO );		// controls whether or not to suicide immediately on TF class switch
 	CVAR_CREATE( "hud_takesshots", "0", FCVAR_ARCHIVE );		// controls whether or not to automatically take screenshots at the end of a round
 	CVAR_CREATE( "brightvalue", "0.5", FCVAR_ARCHIVE | FCVAR_USERINFO );

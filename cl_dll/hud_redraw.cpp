@@ -41,6 +41,7 @@ extern engine_studio_api_t IEngineStudio;
 #include "hudcontrol.h"
 #include "cutsceneskip.h"
 #include "rain.h"
+#include "labyrinth_map_data.h"
 
 #define MAX_LOGO_FRAMES 56
 
@@ -357,6 +358,253 @@ static void DrawM16ModeIndicator( void )
 		TextMessageDrawChar( x, y, ch, 185, 185, 185 );
 		x += gHUD.m_scrinfo.charWidths[ch];
 	}
+}
+
+
+// Labyrinth minimap data is generated offline from c_subwaysick2 world floor
+// geometry. The overlay is client-only and reads the local player state that
+// the HUD already receives from the engine.
+static bool LabyrinthCellWalkable( int x, int y )
+{
+	if ( x < 0 || x >= LABYRINTH_MAP_WIDTH || y < 0 || y >= LABYRINTH_MAP_HEIGHT )
+		return false;
+
+	return ( g_LabyrinthWalkableMask[y][x >> 3] & ( 1u << ( x & 7 ) ) ) != 0;
+}
+
+static bool LabyrinthWorldToGrid( float wx, float wy, float &gx, float &gy )
+{
+	if ( wx < LABYRINTH_MAP_WORLD_MIN_X || wx > LABYRINTH_MAP_WORLD_MAX_X ||
+		wy < LABYRINTH_MAP_WORLD_MIN_Y || wy > LABYRINTH_MAP_WORLD_MAX_Y )
+		return false;
+
+	gx = ( wx - LABYRINTH_MAP_WORLD_MIN_X ) /
+		( LABYRINTH_MAP_WORLD_MAX_X - LABYRINTH_MAP_WORLD_MIN_X ) * (float)LABYRINTH_MAP_WIDTH;
+	gy = ( LABYRINTH_MAP_WORLD_MAX_Y - wy ) /
+		( LABYRINTH_MAP_WORLD_MAX_Y - LABYRINTH_MAP_WORLD_MIN_Y ) * (float)LABYRINTH_MAP_HEIGHT;
+	return true;
+}
+
+static void DrawLabyrinthLine( int x0, int y0, int x1, int y1, int thickness,
+	int r, int g, int b, int a )
+{
+	const int dx = abs( x1 - x0 );
+	const int dy = -abs( y1 - y0 );
+	const int sx = x0 < x1 ? 1 : -1;
+	const int sy = y0 < y1 ? 1 : -1;
+	const int half = thickness / 2;
+	int err = dx + dy;
+
+	for ( ;; )
+	{
+		FillRGBA( x0 - half, y0 - half, thickness, thickness, r, g, b, a );
+		if ( x0 == x1 && y0 == y1 )
+			break;
+
+		const int e2 = 2 * err;
+		if ( e2 >= dy )
+		{
+			err += dy;
+			x0 += sx;
+		}
+		if ( e2 <= dx )
+		{
+			err += dx;
+			y0 += sy;
+		}
+	}
+}
+
+static void DrawLabyrinthExitMarker( int mapX, int mapY, int mapW, int mapH, float scale )
+{
+	float gx = 0.0f;
+	float gy = 0.0f;
+	if ( !LabyrinthWorldToGrid( LABYRINTH_MAP_EXIT_X, LABYRINTH_MAP_EXIT_Y, gx, gy ) )
+		return;
+
+	const int px = mapX + (int)( gx * (float)mapW / (float)LABYRINTH_MAP_WIDTH + 0.5f );
+	const int py = mapY + (int)( gy * (float)mapH / (float)LABYRINTH_MAP_HEIGHT + 0.5f );
+
+	int marker = (int)( 5.0f * scale + 0.5f );
+	if ( marker < 3 )
+		marker = 3;
+
+	FillRGBA( px - marker / 2 - 1, py - marker / 2 - 1, marker + 2, marker + 2, 18, 11, 10, 200 );
+	FillRGBA( px - marker / 2, py - marker / 2, marker, marker, 232, 82, 68, 255 );
+
+	const char *label = "EXIT";
+	int labelWidth = 0;
+	for ( const char *p = label; *p; ++p )
+		labelWidth += gHUD.m_scrinfo.charWidths[(unsigned char)*p];
+
+	int labelX = px + marker / 2 + 4;
+	int labelY = py - gHUD.m_scrinfo.iCharHeight / 2;
+	if ( labelX + labelWidth > mapX + mapW - 2 )
+		labelX = px - marker / 2 - 4 - labelWidth;
+	if ( labelX < mapX + 2 )
+		labelX = mapX + 2;
+	if ( labelY < mapY + 2 )
+		labelY = mapY + 2;
+	if ( labelY + gHUD.m_scrinfo.iCharHeight > mapY + mapH - 2 )
+		labelY = mapY + mapH - 2 - gHUD.m_scrinfo.iCharHeight;
+
+	FillRGBA( labelX - 2, labelY - 1, labelWidth + 4, gHUD.m_scrinfo.iCharHeight + 2, 8, 9, 11, 150 );
+	for ( const char *p = label; *p; ++p )
+	{
+		const unsigned char ch = (unsigned char)*p;
+		TextMessageDrawChar( labelX, labelY, ch, 236, 104, 88 );
+		labelX += gHUD.m_scrinfo.charWidths[ch];
+	}
+}
+
+static void DrawLabyrinthMap( void )
+{
+	if ( !gHUD.m_pCvarDraw || !gHUD.m_pCvarDraw->value )
+		return;
+
+	// The labyrinth map is a single-player map; leave co-op untouched.
+	if ( gEngfuncs.GetMaxClients() > 1 )
+		return;
+
+	cvar_t *pMapCvar = gEngfuncs.pfnGetCvarPointer( "rc_labyrinth_map" );
+	if ( !pMapCvar || pMapCvar->value <= 0.5f )
+		return;
+
+	if ( gEngfuncs.pfnGetCvarFloat( "cof_hud_style" ) != 1.0f )
+		return;
+
+	const char *level = gEngfuncs.pfnGetLevelName();
+	if ( !level || !strstr( level, "c_subwaysick2" ) )
+		return;
+
+	if ( gHUD.m_fPlayerDead || gHUD.m_iIntermission )
+		return;
+
+	if ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL | HIDEHUD_HEALTH ) )
+		return;
+
+	// The viewport raises this for inventory, notes/pager, phone, computer,
+	// save/load, keypad, padlock, clothes, menus and other VGUI panels.
+	if ( g_iVisibleMouse )
+		return;
+
+	if ( IsViewEntityActive() )
+		return;
+
+	const float pz = gHUD.m_vecOrigin[2];
+	if ( pz < LABYRINTH_MAP_PLAYER_Z_MIN || pz > LABYRINTH_MAP_PLAYER_Z_MAX )
+		return;
+
+	float gx = 0.0f;
+	float gy = 0.0f;
+	if ( !LabyrinthWorldToGrid( gHUD.m_vecOrigin[0], gHUD.m_vecOrigin[1], gx, gy ) )
+		return;
+
+	// Be tolerant of player positions right against a wall: the marker's own
+	// cell or one of its eight neighbours must be walkable floor.
+	const int cellX = (int)floorf( gx );
+	const int cellY = (int)floorf( gy );
+	bool nearWalkable = false;
+	for ( int dy = -1; dy <= 1 && !nearWalkable; ++dy )
+	{
+		for ( int dx = -1; dx <= 1; ++dx )
+		{
+			if ( LabyrinthCellWalkable( cellX + dx, cellY + dy ) )
+			{
+				nearWalkable = true;
+				break;
+			}
+		}
+	}
+	if ( !nearWalkable )
+		return;
+
+	float userScale = gEngfuncs.pfnGetCvarFloat( "cof_ui_scale_user" );
+	if ( userScale < 1.0f )
+		userScale = 1.0f;
+	if ( userScale > 2.0f )
+		userScale = 2.0f;
+
+	float scale = (float)ScreenHeight / 1080.0f * userScale;
+	if ( scale < 0.5f )
+		scale = 0.5f;
+	if ( scale > 4.0f )
+		scale = 4.0f;
+
+	const int mapW = (int)( 208.0f * scale + 0.5f );
+	const int mapH = (int)( 259.0f * scale + 0.5f );
+	float rightMargin = 22.0f * scale;
+	if ( rightMargin > (float)ScreenWidth * 0.1f )
+		rightMargin = (float)ScreenWidth * 0.1f;
+	const int mapX = ScreenWidth - (int)( rightMargin + 0.5f ) - mapW;
+	const int mapY = (int)( 34.0f * scale + 0.5f );
+	if ( mapW < 1 || mapH < 1 || mapX < 2 || mapY < 2 )
+		return;
+	if ( mapX + mapW + 2 > ScreenWidth || mapY + mapH + 2 > ScreenHeight )
+		return;
+
+	// Dark translucent backing and a thin warm border, below the version text.
+	FillRGBA( mapX - 2, mapY - 2, mapW + 4, mapH + 4, 6, 7, 9, 172 );
+	FillRGBA( mapX - 1, mapY - 1, mapW + 2, 1, 122, 110, 94, 200 );
+	FillRGBA( mapX - 1, mapY + mapH, mapW + 2, 1, 122, 110, 94, 200 );
+	FillRGBA( mapX - 1, mapY - 1, 1, mapH + 2, 122, 110, 94, 200 );
+	FillRGBA( mapX + mapW, mapY - 1, 1, mapH + 2, 122, 110, 94, 200 );
+
+	const float cellW = (float)mapW / (float)LABYRINTH_MAP_WIDTH;
+	const float cellH = (float)mapH / (float)LABYRINTH_MAP_HEIGHT;
+
+	for ( int i = 0; i < LABYRINTH_MAP_RECT_COUNT; ++i )
+	{
+		const LabyrinthMapRect &r = g_LabyrinthWalkableRects[i];
+		int x0 = (int)( (float)r.x * cellW + 0.5f );
+		int x1 = (int)( (float)( r.x + r.w ) * cellW + 0.5f );
+		int y0 = (int)( (float)r.y * cellH + 0.5f );
+		int y1 = (int)( (float)( r.y + r.h ) * cellH + 0.5f );
+		int w = x1 - x0;
+		int h = y1 - y0;
+		if ( w < 1 )
+			w = 1;
+		if ( h < 1 )
+			h = 1;
+		FillRGBA( mapX + x0, mapY + y0, w, h, 148, 135, 114, 210 );
+	}
+
+	DrawLabyrinthExitMarker( mapX, mapY, mapW, mapH, scale );
+
+	const float px = (float)mapX + gx * cellW;
+	const float py = (float)mapY + gy * cellH;
+	const float yaw = gHUD.m_vecAngles[1] * (float)M_PI / 180.0f;
+	const float dirX = cosf( yaw );
+	const float dirY = -sinf( yaw );
+	const float arrowLen = 11.0f * scale;
+	const float wingLen = arrowLen * 0.62f;
+	int thickness = (int)( 2.0f * scale + 0.5f );
+	if ( thickness < 2 )
+		thickness = 2;
+
+	const int cx = (int)( px + 0.5f );
+	const int cy = (int)( py + 0.5f );
+	const int tipX = (int)( px + dirX * arrowLen + 0.5f );
+	const int tipY = (int)( py + dirY * arrowLen + 0.5f );
+	const float leftX = cosf( yaw + 2.55f );
+	const float leftY = -sinf( yaw + 2.55f );
+	const float rightX = cosf( yaw - 2.55f );
+	const float rightY = -sinf( yaw - 2.55f );
+	const int wingLX = (int)( px + ( dirX * arrowLen + leftX * wingLen ) + 0.5f );
+	const int wingLY = (int)( py + ( dirY * arrowLen + leftY * wingLen ) + 0.5f );
+	const int wingRX = (int)( px + ( dirX * arrowLen + rightX * wingLen ) + 0.5f );
+	const int wingRY = (int)( py + ( dirY * arrowLen + rightY * wingLen ) + 0.5f );
+
+	// Facing arrow first, then the brighter player dot on top.
+	DrawLabyrinthLine( cx, cy, tipX, tipY, thickness, 255, 238, 176, 255 );
+	DrawLabyrinthLine( tipX, tipY, wingLX, wingLY, thickness, 255, 238, 176, 255 );
+	DrawLabyrinthLine( tipX, tipY, wingRX, wingRY, thickness, 255, 238, 176, 255 );
+
+	int dot = (int)( 5.0f * scale + 0.5f );
+	if ( dot < 3 )
+		dot = 3;
+	FillRGBA( cx - dot / 2 - 1, cy - dot / 2 - 1, dot + 2, dot + 2, 16, 14, 12, 225 );
+	FillRGBA( cx - dot / 2, cy - dot / 2, dot, dot, 255, 248, 205, 255 );
 }
 
 int CHud :: Redraw( float flTime, int intermission )
@@ -681,6 +929,8 @@ int CHud :: Redraw( float flTime, int intermission )
 	RendererDrawHud();
 
 	DrawM16ModeIndicator();
+
+	DrawLabyrinthMap();
 
 	/*
 	if ( g_iVisibleMouse )
