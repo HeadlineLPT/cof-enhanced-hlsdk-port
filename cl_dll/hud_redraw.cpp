@@ -69,6 +69,7 @@ extern cvar_t *cv_opacity;
 
 extern int iDefaultFOV;
 extern int iSkipSceneFramerate;
+extern int iM16BurstMode;
 extern int iDifficulty;
 extern int g_iDickMode;
 extern intptr_t iBoat;
@@ -295,6 +296,69 @@ void DrawMP3Frame( void )
 // Redraw
 // step through the local data,  placing the appropriate graphics & text as appropriate
 // returns 1 if they've changed, 0 otherwise
+// M16 Remake-HUD mode overlay (Option B).
+// The Remake HUD catalog leaves M16 mode empty and does not read the local
+// M16 burst state. Drawing glyphs through pfnDrawCharacter makes the engine
+// defer them and flush them after Remake ammo, while staying engine-owned.
+static void DrawM16ModeIndicator( void )
+{
+	if ( !gHUD.m_pCvarDraw || !gHUD.m_pCvarDraw->value )
+		return;
+
+	if ( gEngfuncs.GetMaxClients() > 1 )
+		return;
+
+	if ( gHUD.m_fPlayerDead || gHUD.m_iIntermission )
+		return;
+
+	if ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL | HIDEHUD_HEALTH ) )
+		return;
+
+	if ( gEngfuncs.pfnGetCvarFloat( "cof_hud_style" ) != 1.0f )
+		return;
+
+	if ( !gHUD.m_Ammo.m_pWeapon || gHUD.m_Ammo.m_pWeapon->iId != 9 )
+		return;
+
+	const char *mode = iM16BurstMode ? "BURST" : "SINGLE";
+
+	float userScale = gEngfuncs.pfnGetCvarFloat( "cof_ui_scale_user" );
+	if ( userScale < 1.0f )
+		userScale = 1.0f;
+	if ( userScale > 2.0f )
+		userScale = 2.0f;
+
+	float scale = (float)ScreenHeight / 1080.0f * userScale;
+	if ( scale < 0.5f )
+		scale = 0.5f;
+	if ( scale > 4.0f )
+		scale = 4.0f;
+
+	float margin = 28.0f * scale;
+	if ( margin > (float)ScreenWidth * 0.1f )
+		margin = (float)ScreenWidth * 0.1f;
+
+	const bool compact = gEngfuncs.pfnGetCvarFloat( "cof_hud_ammo_compact" ) > 0.5f;
+	const float yFromBottom = ( compact ? 86.0f : 82.0f ) * scale;
+	const int y = ScreenHeight - (int)( yFromBottom + 0.5f );
+
+	int width = 0;
+	for ( const char *p = mode; *p; ++p )
+		width += gHUD.m_scrinfo.charWidths[(unsigned char)*p];
+
+	if ( width <= 0 )
+		return;
+
+	int x = ScreenWidth - (int)margin - width;
+
+	for ( const char *p = mode; *p; ++p )
+	{
+		const unsigned char ch = (unsigned char)*p;
+		TextMessageDrawChar( x, y, ch, 185, 185, 185 );
+		x += gHUD.m_scrinfo.charWidths[ch];
+	}
+}
+
 int CHud :: Redraw( float flTime, int intermission )
 {
 	char szText[128];
@@ -615,6 +679,8 @@ int CHud :: Redraw( float flTime, int intermission )
 	}
 
 	RendererDrawHud();
+
+	DrawM16ModeIndicator();
 
 	/*
 	if ( g_iVisibleMouse )
