@@ -36,9 +36,85 @@ extern int gmsgUnreadSMS;
 extern int gmsgQSlotClear;
 
 extern void UTIL_ProMessage( CBaseEntity *pEntity, const char *pMessage, int colour, bool all );
-extern void GetCurrentPath( char *path );
 
 #include "dualweapon.h"
+
+static int RcDualReloadClipSize( int iWeaponID )
+{
+	switch ( iWeaponID )
+	{
+	case 3:
+		return 15;
+	case 7:
+		return 8;
+	case 19:
+		return 18;
+	}
+	return 0;
+}
+
+static const char *RcDualReloadAmmoName( int iWeaponID )
+{
+	switch ( iWeaponID )
+	{
+	case 3:
+		return "glock";
+	case 7:
+		return "p345";
+	case 19:
+		return "vp70";
+	}
+	return NULL;
+}
+
+static bool RcDualReloadHasAmmo( CBasePlayer *pPlayer, int iWeaponID )
+{
+	const char *pszAmmo = RcDualReloadAmmoName( iWeaponID );
+	if ( !pPlayer || !pszAmmo )
+		return false;
+
+	const int iAmmo = pPlayer->GetAmmoIndex( pszAmmo );
+	if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS )
+		return false;
+
+	return pPlayer->m_rgAmmo[iAmmo] > 0 || pPlayer->rcExtraAmmo[iAmmo] > 0;
+}
+
+// The dual-weapon hands keep their own loaded-round counters. Complete a
+// reload into that counter, then UpdateWeaponAmmo writes it back to the
+// underlying pistol so a later deploy does not restore the old clip.
+static void RcDualReloadFillHand( CBasePlayer *pPlayer, int iWeaponID, int &iHandAmmo )
+{
+	const int iMaxClip = RcDualReloadClipSize( iWeaponID );
+	const char *pszAmmo = RcDualReloadAmmoName( iWeaponID );
+	if ( !pPlayer || !pszAmmo || iMaxClip <= 0 )
+		return;
+
+	const int iAmmo = pPlayer->GetAmmoIndex( pszAmmo );
+	if ( iAmmo < 0 || iAmmo >= MAX_AMMO_SLOTS )
+		return;
+
+	if ( iHandAmmo >= iMaxClip )
+		return;
+
+	if ( pPlayer->rcExtraAmmo[iAmmo] > 0 )
+	{
+		// ReCoF Option A: a hidden magazine fills the hand without touching
+		// the visible reserve.
+		pPlayer->rcExtraAmmo[iAmmo]--;
+		iHandAmmo = iMaxClip;
+		RcDbgTrace( "[rc8] dual reload uses hidden magazine id=%d ammoIdx=%d left=%d\n",
+			iWeaponID, iAmmo, pPlayer->rcExtraAmmo[iAmmo] );
+	}
+	else
+	{
+		const int j = Q_min( iMaxClip - iHandAmmo, pPlayer->m_rgAmmo[iAmmo] );
+		iHandAmmo += j;
+		pPlayer->m_rgAmmo[iAmmo] -= j;
+	}
+
+	pPlayer->TabulateAmmo();
+}
 
 
 
@@ -2490,17 +2566,10 @@ void CDualWeapon::TMPShoot( bool left )
 
 void CDualWeapon::ReloadFinishLeft( void )
 {
-	int j;
-
 	switch ( m_iLeftWeaponID )
 	{
 	case 3:		// glock
-		j = Q_min( 15 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] );
-
-		m_pPlayer->m_iDualWeaponLeftAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iLeftWeaponID, m_pPlayer->m_iDualWeaponLeftAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2511,12 +2580,7 @@ void CDualWeapon::ReloadFinishLeft( void )
 		break;
 
 	case 7:
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] );
-
-		m_pPlayer->m_iDualWeaponLeftAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iLeftWeaponID, m_pPlayer->m_iDualWeaponLeftAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2527,12 +2591,7 @@ void CDualWeapon::ReloadFinishLeft( void )
 		break;
 
 	case 19:
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] );
-
-		m_pPlayer->m_iDualWeaponLeftAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iLeftWeaponID, m_pPlayer->m_iDualWeaponLeftAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2542,21 +2601,16 @@ void CDualWeapon::ReloadFinishLeft( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/vp70/vp70_magin.wav", 1, 0, 0, 100 );
 		break;
 	}
+
+	UpdateWeaponAmmo();
 }
 
 void CDualWeapon::ReloadFinishRight( void )
 {
-	int j;
-
 	switch ( m_iRightWeaponID )
 	{
 	case 3:		// glock
-		j = Q_min( 15 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] );
-
-		m_pPlayer->m_iDualWeaponRightAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iRightWeaponID, m_pPlayer->m_iDualWeaponRightAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2567,12 +2621,7 @@ void CDualWeapon::ReloadFinishRight( void )
 		break;
 
 	case 7:
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] );
-
-		m_pPlayer->m_iDualWeaponRightAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iRightWeaponID, m_pPlayer->m_iDualWeaponRightAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2583,12 +2632,7 @@ void CDualWeapon::ReloadFinishRight( void )
 		break;
 
 	case 19:
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] );
-
-		m_pPlayer->m_iDualWeaponRightAmmo += j;
-		m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] -= j;
-
-		m_pPlayer->TabulateAmmo();
+		RcDualReloadFillHand( m_pPlayer, m_iRightWeaponID, m_pPlayer->m_iDualWeaponRightAmmo );
 
 		m_fInReload = FALSE;
 
@@ -2598,18 +2642,12 @@ void CDualWeapon::ReloadFinishRight( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/vp70/vp70_magin.wav", 1, 0, 0, 100 );
 		break;
 	}
+
+	UpdateWeaponAmmo();
 }
 
 void CDualWeapon::Reload( void )
 {
-	int j;
-	char CurrentPath[260];
-
-	GetCurrentPath( CurrentPath );
-
-	if ( !strstr( CurrentPath, "editor321@planethalflife.com" ) )
-		return;
-
 	if ( m_iSprintState == 1 || m_iSprintState > 2 )
 		return;
 
@@ -2622,21 +2660,14 @@ void CDualWeapon::Reload( void )
 	if ( IsMelee( m_iLeftWeaponID ) && IsMelee( m_iRightWeaponID ) )
 		return;
 
-	j = 0;
-
 	switch ( m_iRightWeaponID )
 	{
 	case 3:		// glock
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iRightWeaponID ) )
+			break;
 
-		if ( m_iLeftWeaponID != 6 )
-			return;
-
-		j = Q_min( 15 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponRightAmmo >= 15 )
+			break;
 
 		if ( m_pPlayer->m_iDualWeaponRightAmmo )
 			SendWeaponAnim( 8 );
@@ -2649,19 +2680,14 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/glock/glock_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishRight );
 		SetNextThink( 1 );
-		break;
+		return;
 
 	case 19:
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iRightWeaponID ) )
+			break;
 
-		if ( m_iLeftWeaponID != 6 )
-			return;
-
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponRightAmmo >= 18 )
+			break;
 
 		SendWeaponAnim( 3 );
 
@@ -2671,19 +2697,14 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/vp70/vp70_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishRight );
 		SetNextThink( 1 );
-		break;
+		return;
 
 	case 7:
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iRightWeaponID ) )
+			break;
 
-		if ( m_iLeftWeaponID != 6 )
-			return;
-
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponRightAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponRightAmmo >= 8 )
+			break;
 
 		if ( m_pPlayer->m_iDualWeaponRightAmmo )
 			SendWeaponAnim( 8 );
@@ -2696,22 +2717,17 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/p345/p345_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishRight );
 		SetNextThink( 1 );
-		break;
+		return;
 	}
 
 	switch ( m_iLeftWeaponID )
 	{
 	case 3:		// glock
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iLeftWeaponID ) )
+			break;
 
-		if ( m_iRightWeaponID != 6 )
-			return;
-
-		j = Q_min( 15 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "glock" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponLeftAmmo >= 15 )
+			break;
 
 		if ( m_pPlayer->m_iDualWeaponLeftAmmo )
 			gDualWeapon.SendWeaponAnim( m_pPlayer, 8 );
@@ -2724,19 +2740,14 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/glock/glock_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishLeft );
 		SetNextThink( 1 );
-		break;
+		return;
 
 	case 19:
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iLeftWeaponID ) )
+			break;
 
-		if ( m_iRightWeaponID != 6 )
-			return;
-
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "vp70" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponLeftAmmo >= 18 )
+			break;
 
 		gDualWeapon.SendWeaponAnim( m_pPlayer, 3 );
 
@@ -2746,19 +2757,14 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/vp70/vp70_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishLeft );
 		SetNextThink( 1 );
-		break;
+		return;
 
 	case 7:
-		if ( m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] <= 0 )
-			return;
+		if ( !RcDualReloadHasAmmo( m_pPlayer, m_iLeftWeaponID ) )
+			break;
 
-		if ( m_iRightWeaponID != 6 )
-			return;
-
-		j = Q_min( 8 - m_pPlayer->m_iDualWeaponLeftAmmo, m_pPlayer->m_rgAmmo[m_pPlayer->GetAmmoIndex( "p345" )] );
-
-		if ( j == 0 )
-			return;
+		if ( m_pPlayer->m_iDualWeaponLeftAmmo >= 8 )
+			break;
 
 		if ( m_pPlayer->m_iDualWeaponLeftAmmo )
 			gDualWeapon.SendWeaponAnim( m_pPlayer, 8 );
@@ -2771,7 +2777,7 @@ void CDualWeapon::Reload( void )
 		EMIT_SOUND_DYN( edict(), CHAN_AUTO, "weapons/p345/p345_magout.wav", 1, 0, 0, 100 );
 		SetThink( &CDualWeapon::ReloadFinishLeft );
 		SetNextThink( 1 );
-		break;
+		return;
 	}
 }
 

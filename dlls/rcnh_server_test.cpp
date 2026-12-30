@@ -21,6 +21,8 @@ static CBasePlayer *RcnhTestPlayer( void )
 	return (CBasePlayer *)CBasePlayer::Instance( &pEdict->v );
 }
 
+static void RcnhTestHiddenReport_f( void );
+
 static void RcnhTestHiddenPickup_f( void )
 {
 	CBasePlayer *pPlayer = RcnhTestPlayer();
@@ -464,6 +466,357 @@ static void RcnhTestDualWieldGlocks_f( void )
 	}
 }
 
+static const char *RcnhTestWeaponClass( int iWeaponID )
+{
+	switch ( iWeaponID )
+	{
+	case 3:
+		return "weapon_glock";
+	case 6:
+		return "weapon_switchblade";
+	case 7:
+		return "weapon_p345";
+	case 14:
+		return "weapon_tmp";
+	case 19:
+		return "weapon_vp70";
+	case 21:
+		return "weapon_revolver";
+	}
+	return NULL;
+}
+
+static const char *RcnhTestWeaponAmmo( int iWeaponID )
+{
+	switch ( iWeaponID )
+	{
+	case 3:
+		return "glock";
+	case 7:
+		return "p345";
+	case 14:
+		return "tmp";
+	case 19:
+		return "vp70";
+	case 21:
+		return "357";
+	}
+	return NULL;
+}
+
+static void RcnhTestDualSetup_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	const int iLeft = atoi( g_engfuncs.pfnCmd_Argv( 1 ) );
+	const int iRight = atoi( g_engfuncs.pfnCmd_Argv( 2 ) );
+	const char *pszLeft = RcnhTestWeaponClass( iLeft );
+	const char *pszRight = RcnhTestWeaponClass( iRight );
+
+	if ( !pszLeft || !pszRight )
+	{
+		RcDbgTrace( "[rcenh_test] dual_setup unsupported ids=%d,%d\n", iLeft, iRight );
+		return;
+	}
+
+	if ( !RcnhTestFindWeapon( pPlayer, pszLeft ) )
+		pPlayer->GiveNamedItem( pszLeft, false, true );
+	if ( !RcnhTestFindWeapon( pPlayer, pszRight ) )
+		pPlayer->GiveNamedItem( pszRight, false, true );
+
+	pPlayer->GiveDualWeapon( iLeft, iRight );
+	CBasePlayerWeapon *pDual = RcnhTestFindWeapon( pPlayer, "weapon_dualweapon" );
+	if ( pDual && pPlayer->m_pActiveItem != pDual )
+		pPlayer->SwitchWeapon( pDual );
+
+	RcDbgTrace( "[rcenh_test] dual_setup ids=%d,%d dual=%d active='%s'\n", iLeft, iRight, pDual != NULL,
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+}
+
+static void RcnhTestSetPool( CBasePlayer *pPlayer, int iWeaponID, int iReserve, int iHidden )
+{
+	const char *pszAmmo = RcnhTestWeaponAmmo( iWeaponID );
+	const int iAmmo = pszAmmo ? CBasePlayer::GetAmmoIndex( pszAmmo ) : -1;
+	if ( pPlayer && iAmmo >= 0 && iAmmo < MAX_AMMO_SLOTS )
+	{
+		pPlayer->m_rgAmmo[iAmmo] = iReserve;
+		pPlayer->rcExtraAmmo[iAmmo] = iHidden;
+	}
+}
+
+static void RcnhTestDualSet_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pDual = RcnhTestFindWeapon( pPlayer, "weapon_dualweapon" );
+	if ( !pPlayer || !pDual )
+	{
+		RcDbgTrace( "[rcenh_test] dual_set missing dual\n" );
+		return;
+	}
+
+	if ( pPlayer->m_pActiveItem != pDual )
+	{
+		RcDbgTrace( "[rcenh_test] dual_set inactive active='%s'\n",
+			pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+		return;
+	}
+
+	CDualWeapon *pWeapon = GetClassPtr( (CDualWeapon *)pDual->pev );
+	const int iLeftClip = atoi( g_engfuncs.pfnCmd_Argv( 1 ) );
+	const int iRightClip = atoi( g_engfuncs.pfnCmd_Argv( 2 ) );
+	const int iLeftReserve = atoi( g_engfuncs.pfnCmd_Argv( 3 ) );
+	const int iLeftHidden = atoi( g_engfuncs.pfnCmd_Argv( 4 ) );
+	const int iRightReserve = atoi( g_engfuncs.pfnCmd_Argv( 5 ) );
+	const int iRightHidden = atoi( g_engfuncs.pfnCmd_Argv( 6 ) );
+
+	pWeapon->SetThink( NULL );
+	pWeapon->m_fInReload = 0;
+	pWeapon->m_flNextPrimaryAttack = 0;
+	pWeapon->m_flNextSecondaryAttack = 0;
+	pWeapon->m_flTimeWeaponIdle = 0;
+	pPlayer->m_flNextAttack = 0;
+	pPlayer->pev->button = 0;
+
+	pPlayer->m_iDualWeaponLeftAmmo = iLeftClip;
+	pPlayer->m_iDualWeaponRightAmmo = iRightClip;
+	pWeapon->UpdateWeaponAmmo();
+
+	RcnhTestSetPool( pPlayer, pWeapon->m_iLeftWeaponID, iLeftReserve, iLeftHidden );
+	RcnhTestSetPool( pPlayer, pWeapon->m_iRightWeaponID, iRightReserve, iRightHidden );
+	pPlayer->TabulateAmmo();
+
+	RcDbgTrace( "[rcenh_test] dual_set ids=%d,%d hand=%d/%d reserve=%d/%d hidden=%d/%d\n",
+		pWeapon->m_iLeftWeaponID, pWeapon->m_iRightWeaponID,
+		pPlayer->m_iDualWeaponLeftAmmo, pPlayer->m_iDualWeaponRightAmmo,
+		iLeftReserve, iRightReserve, iLeftHidden, iRightHidden );
+}
+
+static void RcnhTestDualAction_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pDual = RcnhTestFindWeapon( pPlayer, "weapon_dualweapon" );
+	if ( !pPlayer || !pDual || pPlayer->m_pActiveItem != pDual )
+	{
+		RcDbgTrace( "[rcenh_test] dual_action missing/inactive dual\n" );
+		return;
+	}
+
+	const char *pszAction = g_engfuncs.pfnCmd_Argv( 1 );
+	int iButton = 0;
+	if ( pszAction && !strcmp( pszAction, "reload" ) )
+		iButton = IN_RELOAD;
+	else if ( pszAction && !strcmp( pszAction, "attack" ) )
+		iButton = IN_ATTACK;
+	else if ( pszAction && !strcmp( pszAction, "attack2" ) )
+		iButton = IN_ATTACK2;
+	else
+	{
+		RcDbgTrace( "[rcenh_test] dual_action unknown='%s'\n", pszAction ? pszAction : "(none)" );
+		return;
+	}
+
+	pPlayer->pev->button = iButton;
+	pPlayer->m_afButtonPressed |= iButton;
+	pDual->ItemPostFrame();
+	pPlayer->m_afButtonPressed &= ~iButton;
+	pPlayer->pev->button = 0;
+
+	CDualWeapon *pWeapon = GetClassPtr( (CDualWeapon *)pDual->pev );
+	RcDbgTrace( "[rcenh_test] dual_action action='%s' ids=%d,%d hand=%d/%d nextPrimary=%.2f nextSecondary=%.2f\n",
+		pszAction, pWeapon->m_iLeftWeaponID, pWeapon->m_iRightWeaponID,
+		pPlayer->m_iDualWeaponLeftAmmo, pPlayer->m_iDualWeaponRightAmmo,
+		pWeapon->m_flNextPrimaryAttack, pWeapon->m_flNextSecondaryAttack );
+}
+
+static void RcnhTestDualReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pDual = RcnhTestFindWeapon( pPlayer, "weapon_dualweapon" );
+	if ( !pPlayer || !pDual )
+	{
+		RcDbgTrace( "[rcenh_test] dual_report missing dual\n" );
+		return;
+	}
+
+	CDualWeapon *pWeapon = GetClassPtr( (CDualWeapon *)pDual->pev );
+	CBasePlayerWeapon *pLeft = pPlayer->GetPlayerWeapon( pWeapon->m_iLeftWeaponID );
+	CBasePlayerWeapon *pRight = pPlayer->GetPlayerWeapon( pWeapon->m_iRightWeaponID );
+	const int iGlock = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iP345 = CBasePlayer::GetAmmoIndex( "p345" );
+	const int iVP70 = CBasePlayer::GetAmmoIndex( "vp70" );
+
+	RcDbgTrace( "[rcenh_test] dual_report active='%s' ids=%d,%d hand=%d/%d clip=%d/%d reserve=%d,%d,%d hidden=%d,%d,%d\n",
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)",
+		pWeapon->m_iLeftWeaponID, pWeapon->m_iRightWeaponID,
+		pPlayer->m_iDualWeaponLeftAmmo, pPlayer->m_iDualWeaponRightAmmo,
+		pLeft ? pLeft->m_iClip : -1, pRight ? pRight->m_iClip : -1,
+		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1,
+		iP345 >= 0 ? pPlayer->m_rgAmmo[iP345] : -1,
+		iVP70 >= 0 ? pPlayer->m_rgAmmo[iVP70] : -1,
+		iGlock >= 0 ? pPlayer->rcExtraAmmo[iGlock] : -1,
+		iP345 >= 0 ? pPlayer->rcExtraAmmo[iP345] : -1,
+		iVP70 >= 0 ? pPlayer->rcExtraAmmo[iVP70] : -1 );
+	RcnhTestHiddenReport_f();
+}
+
+static void RcnhTestDualSwitch_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	CBasePlayerWeapon *pDual = RcnhTestFindWeapon( pPlayer, "weapon_dualweapon" );
+	if ( !pPlayer || !pDual )
+		return;
+
+	CDualWeapon *pWeapon = GetClassPtr( (CDualWeapon *)pDual->pev );
+	const char *pszWhich = g_engfuncs.pfnCmd_Argv( 1 );
+	CBasePlayerWeapon *pTarget = NULL;
+
+	if ( pszWhich && !strcmp( pszWhich, "left" ) )
+		pTarget = pPlayer->GetPlayerWeapon( pWeapon->m_iLeftWeaponID );
+	else if ( pszWhich && !strcmp( pszWhich, "right" ) )
+		pTarget = pPlayer->GetPlayerWeapon( pWeapon->m_iRightWeaponID );
+	else
+		pTarget = pDual;
+
+	if ( pTarget )
+		pPlayer->SwitchWeapon( pTarget );
+	RcDbgTrace( "[rcenh_test] dual_switch target='%s' current='%s'\n",
+		pTarget ? STRING( pTarget->pev->classname ) : "(none)",
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+}
+
+static CBaseEntity *s_pRcnhDropped = NULL;
+
+static int RcnhTestSlotForClass( CBasePlayer *pPlayer, const char *pszClass )
+{
+	if ( !pPlayer || !pszClass )
+		return 0;
+
+	for ( int i = 1; i <= pPlayer->RcInventoryActiveSlots(); i++ )
+	{
+		if ( pPlayer->IsSlotFree( pPlayer->RcInventorySlot( i ) ) )
+			continue;
+
+		const char *psz = pPlayer->GetDescriptionFromItem( "classname", (char *)STRING( pPlayer->RcInventorySlot( i ) ) );
+		if ( psz && !strcmp( psz, pszClass ) )
+			return i;
+	}
+	return 0;
+}
+
+static void RcnhTestInventoryReport_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	int iOccupied = 0;
+	for ( int i = 1; i <= pPlayer->RcInventoryActiveSlots(); i++ )
+	{
+		if ( !pPlayer->IsSlotFree( pPlayer->RcInventorySlot( i ) ) )
+			iOccupied++;
+	}
+
+	const int iGlock = CBasePlayer::GetAmmoIndex( "glock" );
+	const int iP345 = CBasePlayer::GetAmmoIndex( "p345" );
+	const int iSyringe = CBasePlayer::GetAmmoIndex( "syringe" );
+	const int iFlare = CBasePlayer::GetAmmoIndex( "flares" );
+	CBasePlayerWeapon *pGlock = RcnhTestFindWeapon( pPlayer, "weapon_glock" );
+
+	RcDbgTrace( "[rcenh_test] inventory_report occupied=%d/%d glockCount=%d glockClip=%d glockReserve=%d glockHidden=%d p345Reserve=%d syringe=%d/%d flare=%d/%d active='%s'\n",
+		iOccupied, pPlayer->RcInventoryActiveSlots(),
+		pPlayer->RcInventoryClassCount( "weapon_glock" ), pGlock ? pGlock->m_iClip : -1,
+		iGlock >= 0 ? pPlayer->m_rgAmmo[iGlock] : -1, iGlock >= 0 ? pPlayer->rcExtraAmmo[iGlock] : -1,
+		iP345 >= 0 ? pPlayer->m_rgAmmo[iP345] : -1,
+		iSyringe >= 0 ? pPlayer->m_rgAmmo[iSyringe] : -1, iSyringe >= 0 ? pPlayer->rcExtraAmmo[iSyringe] : -1,
+		iFlare >= 0 ? pPlayer->m_rgAmmo[iFlare] : -1, iFlare >= 0 ? pPlayer->rcExtraAmmo[iFlare] : -1,
+		pPlayer->m_pActiveItem ? STRING( pPlayer->m_pActiveItem->pev->classname ) : "(none)" );
+}
+
+static void RcnhTestDrop_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	const char *pszClass = g_engfuncs.pfnCmd_Argv( 1 );
+	if ( !pPlayer || !pszClass || !*pszClass )
+		return;
+
+	CBasePlayerWeapon *pWeapon = RcnhTestFindWeapon( pPlayer, pszClass );
+	if ( !pWeapon )
+	{
+		RcDbgTrace( "[rcenh_test] drop missing class='%s'\n", pszClass );
+		return;
+	}
+
+	s_pRcnhDropped = pWeapon;
+	const int iSlot = RcnhTestSlotForClass( pPlayer, pszClass );
+	RcDbgTrace( "[rcenh_test] drop before class='%s' item=%p slot=%d\n", pszClass, pWeapon, iSlot );
+	pPlayer->DropPlayerItem( (char *)pszClass, iSlot );
+	if ( pWeapon->m_pPlayer == pPlayer )
+	{
+		// Consumables keep their carried weapon and create a separate world
+		// pickup. Select the new pickup nearest the dropping player.
+		CBaseEntity *pBest = NULL;
+		float flBest = 1.0e9f;
+		for ( CBaseEntity *pEntity = UTIL_FindEntityByClassname( NULL, pszClass ); pEntity;
+			pEntity = UTIL_FindEntityByClassname( pEntity, pszClass ) )
+		{
+			if ( pEntity == pWeapon || pEntity->pev->armorvalue != 666 )
+				continue;
+			const float flDistance = ( pEntity->pev->origin - pPlayer->pev->origin ).Length();
+			if ( flDistance < flBest )
+			{
+				pBest = pEntity;
+				flBest = flDistance;
+			}
+		}
+		if ( pBest )
+			s_pRcnhDropped = pBest;
+	}
+	RcDbgTrace( "[rcenh_test] drop after class='%s' item=%p points=%d\n", pszClass, s_pRcnhDropped,
+		s_pRcnhDropped ? s_pRcnhDropped->pev != NULL : 0 );
+	RcnhTestInventoryReport_f();
+}
+
+static void RcnhTestPickupDropped_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer || !s_pRcnhDropped )
+	{
+		RcDbgTrace( "[rcenh_test] pickup_dropped missing player=%d item=%p\n", pPlayer != NULL, s_pRcnhDropped );
+		return;
+	}
+
+	CBasePlayerItem *pItem = (CBasePlayerItem *)s_pRcnhDropped;
+	RcDbgTrace( "[rcenh_test] pickup_dropped before item=%p class='%s'\n", pItem, STRING( pItem->pev->classname ) );
+	pPlayer->pev->button |= IN_USE;
+	pPlayer->m_afButtonPressed |= IN_USE;
+	pItem->DefaultTouch( pPlayer );
+	pPlayer->pev->button &= ~IN_USE;
+	pPlayer->m_afButtonPressed &= ~IN_USE;
+	RcDbgTrace( "[rcenh_test] pickup_dropped after item=%p removed=%d\n", s_pRcnhDropped,
+		s_pRcnhDropped->pev == NULL || s_pRcnhDropped->pev->solid == SOLID_NOT );
+	s_pRcnhDropped = NULL;
+	RcnhTestInventoryReport_f();
+}
+
+static void RcnhTestUseOnce_f( void )
+{
+	CBasePlayer *pPlayer = RcnhTestPlayer();
+	if ( !pPlayer )
+		return;
+
+	pPlayer->pev->v_angle.x = 89.0f;
+	pPlayer->pev->v_angle.y = 0.0f;
+	pPlayer->pev->v_angle.z = 0.0f;
+	pPlayer->pev->button |= IN_USE;
+	pPlayer->m_afButtonPressed |= IN_USE;
+	pPlayer->PlayerUse();
+	pPlayer->pev->button &= ~IN_USE;
+	pPlayer->m_afButtonPressed &= ~IN_USE;
+	RcDbgTrace( "[rcenh_test] use_once complete\n" );
+}
+
 static void RcnhTestMapAmmoGlock_f( void )
 {
 	CBasePlayer *pPlayer = RcnhTestPlayer();
@@ -735,6 +1088,15 @@ void RcnhRegisterServerTests( void )
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_tape_load_ui", RcnhTestTapeLoadUi_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_save_state_report", RcnhTestSaveStateReport_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_dualwield_glocks", RcnhTestDualWieldGlocks_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dual_setup", RcnhTestDualSetup_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dual_set", RcnhTestDualSet_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dual_action", RcnhTestDualAction_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dual_report", RcnhTestDualReport_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_dual_switch", RcnhTestDualSwitch_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_inventory_report", RcnhTestInventoryReport_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_drop", RcnhTestDrop_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_pickup_dropped", RcnhTestPickupDropped_f );
+	g_engfuncs.pfnAddServerCommand( "rcnh_test_use_once", RcnhTestUseOnce_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_map_ammo_glock", RcnhTestMapAmmoGlock_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_computer", RcnhTestComputer_f );
 	g_engfuncs.pfnAddServerCommand( "rcnh_test_userdoc", RcnhTestUserDoc_f );
