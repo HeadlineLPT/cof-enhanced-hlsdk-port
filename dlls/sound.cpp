@@ -127,6 +127,7 @@ public:
 	void EXPORT StartPlayFrom( void );
 	void EXPORT RampThink( void );
 	void InitModulationParms(void);
+	virtual void UpdateOnRemove( void );
 
 	virtual int		Save( CSave &save );
 	virtual int		Restore( CRestore &restore );
@@ -278,6 +279,33 @@ void CAmbientGeneric :: Precache( void )
 		}
 		SetNextThink( 0.1 );
 	}
+}
+
+void CAmbientGeneric :: UpdateOnRemove( void )
+{
+	if ( pev->message )
+	{
+		char *szSoundFile = (char *)STRING( pev->message );
+		if ( szSoundFile && strlen( szSoundFile ) > 1 )
+		{
+			if ( m_pPlayFrom )
+			{
+				STOP_SOUND( m_pPlayFrom, m_iChannel, szSoundFile );
+			}
+			else if ( FBitSet( pev->spawnflags, AMBIENT_SOUND_FROM_PLAYER ) )
+			{
+				CBaseEntity *pPlayer = CBaseEntity::Instance( g_engfuncs.pfnPEntityOfEntIndex( 1 ) );
+				if ( pPlayer )
+					STOP_SOUND( pPlayer->edict(), CHAN_STATIC, szSoundFile );
+			}
+			else
+			{
+				UTIL_EmitAmbientSound( ENT( pev ), pev->origin, szSoundFile,
+					0, 0, SND_STOP, 0 );
+			}
+		}
+	}
+	CBaseEntity::UpdateOnRemove();
 }
 
 //LRC - for some reason, I can't get other entities to start playing sounds during Activate;

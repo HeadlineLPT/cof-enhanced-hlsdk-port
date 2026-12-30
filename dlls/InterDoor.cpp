@@ -78,6 +78,131 @@ IMPLEMENT_SAVERESTORE( CInterDoor, CBaseToggle );
 
 LINK_ENTITY_TO_CLASS( inter_door, CInterDoor );
 
+static bool s_bResolvingDoorSibling = false;
+
+static float InterDoorAxis( const Vector &vec, int iAxis )
+{
+	if ( iAxis == 0 )
+		return vec.x;
+	if ( iAxis == 1 )
+		return vec.y;
+	return vec.z;
+}
+
+static bool InterDoorGetPlane( const entvars_t *pev, Vector &vecCenter, int &iAxis )
+{
+	if ( !pev )
+		return false;
+
+	Vector vecMin = pev->absmin;
+	Vector vecMax = pev->absmax;
+	if ( ( vecMax - vecMin ).Length() < 8.0f )
+	{
+		vecMin = pev->origin + pev->mins;
+		vecMax = pev->origin + pev->maxs;
+	}
+
+	vecCenter = ( vecMin + vecMax ) * 0.5f;
+	const Vector vecSize = vecMax - vecMin;
+	const float flSizes[3] = { vecSize.x, vecSize.y, vecSize.z };
+	int iThin = 0;
+	for ( int i = 1; i < 3; i++ )
+	{
+		if ( flSizes[i] < flSizes[iThin] )
+			iThin = i;
+	}
+	const int iOther1 = ( iThin + 1 ) % 3;
+	const int iOther2 = ( iThin + 2 ) % 3;
+	if ( flSizes[iThin] < 0.01f || flSizes[iThin] * 2.0f >= flSizes[iOther1] || flSizes[iThin] * 2.0f >= flSizes[iOther2] )
+		return false;
+
+	iAxis = iThin;
+	return true;
+}
+
+static bool InterDoorGetLocalMarkerSide( const CInterDoor *pDoor, const Vector &vecCenter, int iAxis, float &flSide )
+{
+	if ( !pDoor || !pDoor->pev || FStringNull( pDoor->pev->target ) )
+		return false;
+
+	CBaseEntity *pMarker = UTIL_FindEntityByTargetname( NULL, STRING( pDoor->pev->target ) );
+	if ( !pMarker || !pMarker->pev )
+		return false;
+	if ( ( pMarker->pev->origin - vecCenter ).Length() > 192.0f )
+		return false;
+
+	flSide = InterDoorAxis( pMarker->pev->origin, iAxis ) - InterDoorAxis( vecCenter, iAxis );
+	return fabs( flSide ) >= 8.0f;
+}
+
+static CInterDoor *InterDoorFindReciprocal( CInterDoor *pDoor, const Vector &vecPlayerOrigin )
+{
+	Vector vecCenter;
+	int iAxis = 0;
+	if ( !InterDoorGetPlane( pDoor->pev, vecCenter, iAxis ) )
+		return NULL;
+
+	const float flPlayerSide = InterDoorAxis( vecPlayerOrigin, iAxis ) - InterDoorAxis( vecCenter, iAxis );
+	if ( fabs( flPlayerSide ) < 8.0f )
+		return NULL;
+
+	float flMarkerSide = 0.0f;
+	if ( !InterDoorGetLocalMarkerSide( pDoor, vecCenter, iAxis, flMarkerSide ) )
+		return NULL;
+	if ( flPlayerSide * flMarkerSide < 0.0f )
+		return NULL;
+
+	CInterDoor *pBest = NULL;
+	float flBestOffset = 1.0e9f;
+	for ( CBaseEntity *pEntity = UTIL_FindEntityByClassname( NULL, "inter_door" ); pEntity;
+		pEntity = UTIL_FindEntityByClassname( pEntity, "inter_door" ) )
+	{
+		if ( !pEntity->pev || pEntity->pev == pDoor->pev )
+			continue;
+
+		CInterDoor *pOther = GetClassPtr( (CInterDoor *)pEntity->pev );
+		if ( !pOther )
+			continue;
+
+		Vector vecOtherCenter;
+		int iOtherAxis = 0;
+		if ( !InterDoorGetPlane( pOther->pev, vecOtherCenter, iOtherAxis ) || iOtherAxis != iAxis )
+			continue;
+
+		bool bAligned = true;
+		for ( int k = 0; k < 3; k++ )
+		{
+			if ( k == iAxis )
+				continue;
+			if ( fabs( InterDoorAxis( vecOtherCenter, k ) - InterDoorAxis( vecCenter, k ) ) > 8.0f )
+			{
+				bAligned = false;
+				break;
+			}
+		}
+		if ( !bAligned )
+			continue;
+
+		const float flNormalOffset = fabs( InterDoorAxis( vecOtherCenter, iAxis ) - InterDoorAxis( vecCenter, iAxis ) );
+		if ( flNormalOffset <= 0.01f || flNormalOffset > 96.0f )
+			continue;
+
+		float flOtherMarkerSide = 0.0f;
+		if ( !InterDoorGetLocalMarkerSide( pOther, vecOtherCenter, iAxis, flOtherMarkerSide ) )
+			continue;
+		if ( flPlayerSide * flOtherMarkerSide >= 0.0f )
+			continue;
+
+		if ( flNormalOffset < flBestOffset )
+		{
+			flBestOffset = flNormalOffset;
+			pBest = pOther;
+		}
+	}
+
+	return pBest;
+}
+
 void CInterDoor::KeyValue( KeyValueData *pkvd )
 {
 	if ( FStrEq( pkvd->szKeyName, "opensound" ) )
@@ -226,13 +351,26 @@ void CInterDoor::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE us
 	if ( !pActivator->IsPlayer() )
 		return;
 
+	if ( m_fNextUse > gpGlobals->time )
+		return;
+
+	if ( !s_bResolvingDoorSibling )
+	{
+		CInterDoor *pSibling = InterDoorFindReciprocal( this, pActivator->pev->origin );
+		if ( pSibling )
+		{
+			m_fNextUse = gpGlobals->time + 1;
+			s_bResolvingDoorSibling = true;
+			pSibling->Use( pActivator, pCaller, useType, value );
+			s_bResolvingDoorSibling = false;
+			return;
+		}
+	}
+
 	if ( !UTIL_IsMasterTriggered( m_sMaster, pActivator ) )
 		return;
 
 	if ( m_bDisabled )
-		return;
-
-	if ( m_fNextUse > gpGlobals->time )
 		return;
 
 	if ( !strcmp( STRING( pev->targetname ), "unlockablesdoor" ) )
