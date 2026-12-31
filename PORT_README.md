@@ -11,34 +11,35 @@ port additions, build/install requirements, branch layout, and known limits.
 
 ## Repository and branch status
 
-The first GitHub push contains branch
-`mod/foodbar-expanded-inventory` at `df8efc3` (`Fix syringe drop and re-pick
-ammo counts`). That branch contains the base port through the syringe fix:
-18-slot inventory/pager, hidden counts, notes, controller gate, save-path fix,
-dual-wield HUD/reload, clothes menu, and related fixes.
+The branch `mod/foodbar-expanded-inventory` contains the base port plus the
+merged feature line:
 
-The feature commits are currently on linear descendant branches and are **not
-reachable from the pushed `df8efc3` tip**:
+- base port through `df8efc3` (`Fix syringe drop and re-pick ammo counts`):
+  18-slot inventory/pager, hidden counts, notes, controller gate, save-path
+  fix, dual-wield HUD/reload, clothes menu, and related fixes;
+- merge commit `14c88d7` (`Merge LabyrinthMap feature line into mod branch`),
+  bringing in `13bb34f` (M16 overlay), `e8aad8a` (doors/ambient),
+  `da50582` (virtual `UpdateOnRemove` cleanup), and `4d3506e` (LabyrinthMap
+  minimap);
+- commit `7d81522` (`Disable inherited upstream CI workflows for source-only
+  port`), which moves the upstream workflow YAML files to
+  `.github/workflows.disabled/` so inherited Actions do not run.
 
-| Branch | Tip | Commits ahead of `df8efc3` |
+The original first push at `df8efc3` was the base port only. The feature line
+was subsequently merged into the branch and the feature refs are available on
+`origin`:
+
+| Branch | Tip | Relation to base `df8efc3` |
 |---|---|---|
-| `feat/labyrinth-minimap-20261230` | `4d3506e` | `13bb34f`, `e8aad8a`, `da50582`, `4d3506e` |
-| `fix/doors-ambient-20261230` | `da50582` | `13bb34f`, `e8aad8a`, `da50582` |
-| `feat/remake-m16-mode-overlay` | `13bb34f` | `13bb34f` |
-| `fix/citem-staircase-drop` | `23266fb` | `23266fb` (unused CItem experiment; not in any release pair) |
+| `feat/labyrinth-minimap-20261230` | `4d3506e` | Contains `13bb34f`, `e8aad8a`, `da50582`, `4d3506e` |
+| `fix/doors-ambient-20261230` | `da50582` | Contains `13bb34f`, `e8aad8a`, `da50582` |
+| `feat/remake-m16-mode-overlay` | `13bb34f` | Contains `13bb34f` |
+| `fix/citem-staircase-drop` | `23266fb` | Unused CItem experiment; closed no-fix and **not** merged/pushed |
 
-The installed **LabyrinthMap** source is
-`feat/labyrinth-minimap-20261230` at `4d3506e`; it contains all feature
-commits. Because the branches are linear descendants of `df8efc3`, the
-recommended release path is to merge `4d3506e` into
-`mod/foodbar-expanded-inventory` (a merge commit is needed once this README
-commit is present) and push that branch, or push the feature branches as
-separate refs. Diagnostic branches (`diag/*`) are test-only and must not be
-used for release.
-
-If this README is read after that merge, check the current branch with
-`git log --oneline --decorate`; the commits listed below are the authoritative
-feature commits.
+The installed **LabyrinthMap** source is `4d3506e` (on
+`feat/labyrinth-minimap-20261230` and merged into
+`mod/foodbar-expanded-inventory`). Diagnostic branches (`diag/*`) are test-only
+and must not be used for release.
 
 ## Features
 
@@ -72,7 +73,7 @@ feature commits.
 - **Windows WAV fixing** and the CoF:Enhanced ABI profile
   (`9875dde`, `aeff856`).
 
-### Feature branches (in `4d3506e`, not in the first `df8efc3` push)
+### Features merged via `4d3506e` (merge commit `14c88d7`)
 
 - **M16 / AR-15 fire-mode overlay** (`13bb34f`, `feat/remake-m16-mode-overlay`)
   — shows `BURST` / `SINGLE` above the Remake HUD ammunition box for the M16
@@ -315,4 +316,3 @@ earlier `c_city2` Ronald Street plan was a different scene and was not staged.
 **Source-only repository:** the GitHub push must never include binaries,
 saves, or game assets. The only tracked binary build-tool file is
 `android/gradle/wrapper/gradle-wrapper.jar` (not a game asset).
-
